@@ -1,0 +1,12 @@
+[package]
+name = "reflux-roulette"
+version = "0.1.0"
+edition = "2021"
+description = "A gothic supernatural bar-roulette survival game with dynamic rule breakdowns, trick cards, and 7 endings."
+license = "MIT"
+repository = "https://github.com/Flopper1-1/reflux-roulette"
+
+[dependencies]
+macroquad = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
