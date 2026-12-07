@@ -11,35 +11,36 @@ use crate::audio::synth::{
 };
 use crate::game::types::WardenMood;
 
-/// All Lady Vesper dialogue cue IDs recognized for optional Fish Audio voice clips.
-pub const DIALOGUE_CUES: [&str; 23] = [
-    "intro",
-    "glass_peek",
-    "sleight_swap",
-    "spiritum_inject",
-    "dilute_pour",
-    "pass_tray",
-    "palate_cleanser",
-    "ice_shock",
-    "ice_shock_warn",
-    "triple_tab",
-    "velvet_swap",
-    "house_pour",
-    "iron_stomach",
-    "round_standard",
-    "round_tipsy",
-    "round_rattled",
-    "ending_dawn",
-    "ending_iron",
-    "ending_high_roller",
-    "ending_last_call",
-    "ending_mutual",
-    "ending_void",
-    "ending_cocktail",
+/// All 23 Lady Vesper dialogue clips generated via Fish Audio (`s3-pro-free`)
+/// and embedded directly into the standalone binary.
+const EMBEDDED_VOICE_CLIPS: [(&str, &[u8]); 23] = [
+    ("intro", include_bytes!("../../assets/voices/intro.ogg")),
+    ("glass_peek", include_bytes!("../../assets/voices/glass_peek.ogg")),
+    ("sleight_swap", include_bytes!("../../assets/voices/sleight_swap.ogg")),
+    ("spiritum_inject", include_bytes!("../../assets/voices/spiritum_inject.ogg")),
+    ("dilute_pour", include_bytes!("../../assets/voices/dilute_pour.ogg")),
+    ("pass_tray", include_bytes!("../../assets/voices/pass_tray.ogg")),
+    ("palate_cleanser", include_bytes!("../../assets/voices/palate_cleanser.ogg")),
+    ("ice_shock", include_bytes!("../../assets/voices/ice_shock.ogg")),
+    ("ice_shock_warn", include_bytes!("../../assets/voices/ice_shock_warn.ogg")),
+    ("triple_tab", include_bytes!("../../assets/voices/triple_tab.ogg")),
+    ("velvet_swap", include_bytes!("../../assets/voices/velvet_swap.ogg")),
+    ("house_pour", include_bytes!("../../assets/voices/house_pour.ogg")),
+    ("iron_stomach", include_bytes!("../../assets/voices/iron_stomach.ogg")),
+    ("round_standard", include_bytes!("../../assets/voices/round_standard.ogg")),
+    ("round_tipsy", include_bytes!("../../assets/voices/round_tipsy.ogg")),
+    ("round_rattled", include_bytes!("../../assets/voices/round_rattled.ogg")),
+    ("ending_dawn", include_bytes!("../../assets/voices/ending_dawn.ogg")),
+    ("ending_iron", include_bytes!("../../assets/voices/ending_iron.ogg")),
+    ("ending_high_roller", include_bytes!("../../assets/voices/ending_high_roller.ogg")),
+    ("ending_last_call", include_bytes!("../../assets/voices/ending_last_call.ogg")),
+    ("ending_mutual", include_bytes!("../../assets/voices/ending_mutual.ogg")),
+    ("ending_void", include_bytes!("../../assets/voices/ending_void.ogg")),
+    ("ending_cocktail", include_bytes!("../../assets/voices/ending_cocktail.ogg")),
 ];
 
 /// Complete audio controller for MIDI-rendered waltz music, 14 SFX, voice synth,
-/// and optional Fish Audio (`assets/voices/<cue>.wav`) dialogue clips.
+/// and embedded/override Fish Audio dialogue clips.
 pub struct AudioEngine {
     bgm: Option<Sound>,
     sfx: HashMap<SfxKind, Sound>,
@@ -52,7 +53,7 @@ pub struct AudioEngine {
 }
 
 impl AudioEngine {
-    /// Synthesizes all embedded audio and scans `assets/voices/` for Fish Audio WAV clips.
+    /// Synthesizes all embedded audio and loads embedded/override Fish Audio voice clips.
     pub async fn load() -> Self {
         let bgm_bytes = render_tavern_waltz_wav();
         let bgm = load_sound_from_bytes(&bgm_bytes).await.ok();
@@ -81,14 +82,29 @@ impl AudioEngine {
         }
 
         let mut voice_clips = HashMap::new();
-        for cue in DIALOGUE_CUES {
-            let path = format!("assets/voices/{cue}.wav");
-            if Path::new(&path).is_file() {
-                if let Ok(bytes) = std::fs::read(&path) {
-                    if let Ok(sound) = load_sound_from_bytes(&bytes).await {
-                        voice_clips.insert(cue, sound);
-                    }
+        for (cue, embedded_ogg) in EMBEDDED_VOICE_CLIPS {
+            let override_wav = format!("assets/voices/{cue}.wav");
+            let override_ogg = format!("assets/voices/{cue}.ogg");
+            let loaded = if Path::new(&override_wav).is_file() {
+                if let Ok(bytes) = std::fs::read(&override_wav) {
+                    load_sound_from_bytes(&bytes).await.ok()
+                } else {
+                    None
                 }
+            } else if Path::new(&override_ogg).is_file() {
+                if let Ok(bytes) = std::fs::read(&override_ogg) {
+                    load_sound_from_bytes(&bytes).await.ok()
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
+            if let Some(sound) = loaded {
+                voice_clips.insert(cue, sound);
+            } else if let Ok(sound) = load_sound_from_bytes(embedded_ogg).await {
+                voice_clips.insert(cue, sound);
             }
         }
 
@@ -114,7 +130,7 @@ impl AudioEngine {
                 bgm,
                 PlaySoundParams {
                     looped: true,
-                    volume: 0.36,
+                    volume: 0.34,
                 },
             );
             self.bgm_playing = true;
@@ -130,7 +146,7 @@ impl AudioEngine {
                     bgm,
                     PlaySoundParams {
                         looped: true,
-                        volume: 0.36,
+                        volume: 0.34,
                     },
                 );
                 self.bgm_playing = true;
@@ -198,8 +214,8 @@ impl AudioEngine {
         }
     }
 
-    /// Plays a pre-generated Fish Audio voice clip for `cue` if available.
-    /// Returns `true` if a voice clip was played, `false` to fall back to typewriter blips.
+    /// Plays the voiced dialogue clip for `cue` if loaded.
+    /// Returns `true` if a clip played, `false` to fall back to typewriter blips.
     pub fn play_dialogue_cue(&mut self, cue: &'static str) -> bool {
         self.stop_active_voice_clip();
         if !self.sfx_enabled {
@@ -210,7 +226,7 @@ impl AudioEngine {
                 clip,
                 PlaySoundParams {
                     looped: false,
-                    volume: 0.85,
+                    volume: 0.88,
                 },
             );
             self.active_voice_cue = Some(cue);
@@ -224,6 +240,20 @@ impl AudioEngine {
             if let Some(clip) = self.voice_clips.get(prev) {
                 stop_sound(clip);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_embedded_fish_audio_ogg_clips_are_valid() {
+        assert_eq!(EMBEDDED_VOICE_CLIPS.len(), 23);
+        for (cue, bytes) in EMBEDDED_VOICE_CLIPS {
+            assert!(bytes.len() > 2000, "Clip {} unexpectedly small", cue);
+            assert_eq!(&bytes[0..4], b"OggS", "Clip {} missing OggS header", cue);
         }
     }
 }

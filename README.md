@@ -9,7 +9,7 @@ Set inside **The Pandemonium Tavern**, you sit across the mahogany counter from 
 ## Key Features
 
 - **MIDI Tavern Soundtrack & Layered SFX:** Includes a 16-bar `3/4` D harmonic minor dark-waltz (`assets/pandemonium_waltz.mid`) synthesized in pure Rust, 14 layered Foley/UI sound effects (glass clinks, pours, Spiritum ignition, coin clinks, ice-frost shatter, brass rule bells, card snaps, and victory/defeat chimes), plus dual-formant mood-matched dialogue voice synthesis.
-- **Optional Fish Audio (`fish.audio`) Voice Pack:** Ready to auto-load `assets/voices/<cue>.wav` clips at runtime, with an included helper script (`tools/generate_fish_voices.py`) supporting Fish Audio's free `s3-pro-free` TTS tier.
+- **Fish Audio (`fish.audio`) Voiced Dialogue:** All 23 Lady Vesper dialogue lines are generated via Fish Audio (`s3-pro-free`) and embedded directly into `reflux-roulette.exe` as metadata-stripped Ogg Vorbis clips (`assets/voices/*.ogg`). Includes `tools/generate_fish_voices.py` if you ever want to regenerate custom voice packs.
 - **High-Contrast Typography & Layout:** Uses embedded SIL OFL TrueType fonts (**Cinzel Decorative** & **Lato**), non-overlapping typewriter dialogue panels, color-coded Tray Chips, tapered crystal shot glasses with animated pours, and a visual Drink Legend.
 - **Shot-Glass Roulette:** Each round deals a tray of mystery shot glasses. The Tray Chips reveal what pours exist in the pool, leaving you to deduce, peek, dilute, or swap before choosing your glass.
 - **Dynamic Rule Breakdowns:** As combined intoxication rises, house rules fracture mid-match:
@@ -51,15 +51,15 @@ Set inside **The Pandemonium Tavern**, you sit across the mahogany counter from 
 1. Download the repository ZIP (**Code -> Download ZIP**) or grab `reflux-roulette.exe` from the [Releases](https://github.com/Flopper1-1/reflux-roulette/releases).
 2. Double-click `reflux-roulette.exe` to play immediately—no Rust installation required.
 
-### Optional: Generate Voiced Dialogue with Fish Audio (`fish.audio`)
-Out of the box, Lady Vesper speaks with built-in mood-matched vocal synthesis. To replace those blips with neural voice acting using your own Fish Audio API key (works on their free `s3-pro-free` tier):
+### Optional: Regenerate Custom Voices with Fish Audio (`fish.audio`)
+`reflux-roulette.exe` already embeds all 23 Fish Audio AI voice lines out of the box. To regenerate them with a different Fish Audio voice ID using your own API key:
 
 ```bash
 set FISH_API_KEY=your_fish_audio_key
 python tools/generate_fish_voices.py
 ```
 
-Place `assets/voices/` alongside `reflux-roulette.exe` (or the repo root when running `cargo run`) and the game will automatically load and play the `.wav` voice clips.
+Place `assets/voices/` alongside `reflux-roulette.exe` (or rebuild from source) to use the updated clips.
 
 ### Build from Source
 

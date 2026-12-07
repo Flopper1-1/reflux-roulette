@@ -215,7 +215,7 @@ pub fn draw_title_screen(
     }
 
     let voice_mode = if has_fish_voices {
-        "Voice Pack: Fish Audio WAVs Active"
+        "Audio: MIDI Waltz + Fish Audio Voiced Dialogue"
     } else {
         "Audio: MIDI Waltz + Dual-Formant Voice Synth"
     };
