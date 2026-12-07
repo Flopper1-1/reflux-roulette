@@ -44,7 +44,13 @@ Set inside **The Pandemonium Tavern**, you sit across the mahogany counter from 
 
 ## Quick Start
 
-### Prerequisites
+### Download & Play (Windows)
+1. Download the repository ZIP (**Code -> Download ZIP**) or grab `reflux-roulette.exe` from the [v0.1.0 Release](https://github.com/Flopper1-1/reflux-roulette/releases/tag/v0.1.0).
+2. Double-click `reflux-roulette.exe` to play immediately—no Rust installation required.
+
+### Build from Source
+
+#### Prerequisites
 - **Rust** (`stable` toolchain via [rustup](https://rustup.rs/))
 - **Windows (MSVC):** Visual Studio C++ Build Tools (default `x86_64-pc-windows-msvc` target)
 - **Windows (GNU):** MinGW-w64 (e.g., WinLibs / MSYS2 providing `libimm32.a` and `gcc`)

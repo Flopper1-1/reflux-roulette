@@ -3,6 +3,7 @@
 endings_ledger.json
 *.pdb
 *.exe
+!reflux-roulette.exe
 *.log
 .env
 .env.*
