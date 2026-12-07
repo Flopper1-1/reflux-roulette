@@ -4,6 +4,7 @@ endings_ledger.json
 *.pdb
 *.exe
 !reflux-roulette.exe
+assets/voices/
 *.log
 .env
 .env.*

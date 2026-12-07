@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod audio;
 mod game;
 mod ui;
 
@@ -20,7 +21,7 @@ fn window_conf() -> Conf {
 
 #[macroquad::main(window_conf)]
 async fn main() {
-    let mut app = App::new();
+    let mut app = App::load().await;
     loop {
         let dt = get_frame_time();
         app.update(dt);

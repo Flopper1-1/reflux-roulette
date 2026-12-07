@@ -8,8 +8,11 @@ Set inside **The Pandemonium Tavern**, you sit across the mahogany counter from 
 
 ## Key Features
 
-- **Shot-Glass Roulette:** Each round deals a tray of mystery shot glasses. The Tray Banner reveals what pours exist in the pool, leaving you to deduce, peek, dilute, or swap before choosing your glass.
-- **Dynamic Rule Breakdowns:** As combined intoxication rises, the house rules fracture mid-match:
+- **MIDI Tavern Soundtrack & Layered SFX:** Includes a 16-bar `3/4` D harmonic minor dark-waltz (`assets/pandemonium_waltz.mid`) synthesized in pure Rust, 14 layered Foley/UI sound effects (glass clinks, pours, Spiritum ignition, coin clinks, ice-frost shatter, brass rule bells, card snaps, and victory/defeat chimes), plus dual-formant mood-matched dialogue voice synthesis.
+- **Optional Fish Audio (`fish.audio`) Voice Pack:** Ready to auto-load `assets/voices/<cue>.wav` clips at runtime, with an included helper script (`tools/generate_fish_voices.py`) supporting Fish Audio's free `s3-pro-free` TTS tier.
+- **High-Contrast Typography & Layout:** Uses embedded SIL OFL TrueType fonts (**Cinzel Decorative** & **Lato**), non-overlapping typewriter dialogue panels, color-coded Tray Chips, tapered crystal shot glasses with animated pours, and a visual Drink Legend.
+- **Shot-Glass Roulette:** Each round deals a tray of mystery shot glasses. The Tray Chips reveal what pours exist in the pool, leaving you to deduce, peek, dilute, or swap before choosing your glass.
+- **Dynamic Rule Breakdowns:** As combined intoxication rises, house rules fracture mid-match:
   - **Triple Tab:** All Skull Coin gains *and* Trick Card costs are multiplied by `3x`!
   - **Inverted Pour:** Mild pours (`Ghost Water`, `Amber Bitter`) hit for `+3` while heavy pours (`Brimstone Absinthe`, `Spiritum`) drop to `+1`.
   - **Double Shot:** Both drinkers consume 2 glasses per round.
@@ -24,9 +27,7 @@ Set inside **The Pandemonium Tavern**, you sit across the mahogany counter from 
   5. **Pass the Tray (`2c`)** — Force Lady Vesper to drink first this round.
   6. **Palate Cleanser (`3c`)** — Safely purge `-2` Intoxication (2-round cooldown).
 - **Ice-Shard Shock & Soul Stability:** Snap yourself sober for `-3` Intoxication at no coin cost—but using it **3 consecutive rounds/turns** shatters Soul Stability (`0/3`) and ends the duel immediately. Skip one full round without shocking to restore Stability to `3/3`.
-- **Lady Vesper's Asymmetric Deceptions:** Watch the corner announcement for `Velvet Swap`, `House Pour`, `Iron Stomach`, `Triple Tab Order`, and `False Tell`.
 - **7 Unlockable Endings & Persistent Ledger:** Track every discovered outcome in the **Endings Ledger** (`Dawn at the Door`, `Iron Constitution`, `High Roller's Triumph`, `Last Call in Limbo`, `Mutual Collapse`, `The Void Blackout`, and `Sovereign's Cocktail`).
-- **Intoxication Visual Distortion:** Smooth camera sway, chromatic text drift, and danger vignettes intensify dynamically as your Intoxication climbs.
 
 ---
 
@@ -34,9 +35,11 @@ Set inside **The Pandemonium Tavern**, you sit across the mahogany counter from 
 
 | Input | Action |
 | --- | --- |
-| **Left-Click** | Pick a shot glass, play a Trick Card, or press UI buttons |
+| **Left-Click** | Pick a shot glass, play a Trick Card, replay voice, or press UI buttons |
+| **`Q` / `W` / `E` / `R` / `T`** | Pick shot glass `#1` – `#5` |
 | **`1` – `6`** | Select Trick Card `1` through `6` |
 | **`S`** | Trigger **Ice-Shard Shock** (`-3` Intoxication) |
+| **`M` / `V`** | Toggle Background Music / SFX & Voice |
 | **`Space` / `Enter`** | Deal next round during interlude |
 | **Right-Click / `Esc`** | Cancel glass targeting or return to menu |
 
@@ -45,8 +48,18 @@ Set inside **The Pandemonium Tavern**, you sit across the mahogany counter from 
 ## Quick Start
 
 ### Download & Play (Windows)
-1. Download the repository ZIP (**Code -> Download ZIP**) or grab `reflux-roulette.exe` from the [v0.1.0 Release](https://github.com/Flopper1-1/reflux-roulette/releases/tag/v0.1.0).
+1. Download the repository ZIP (**Code -> Download ZIP**) or grab `reflux-roulette.exe` from the [Releases](https://github.com/Flopper1-1/reflux-roulette/releases).
 2. Double-click `reflux-roulette.exe` to play immediately—no Rust installation required.
+
+### Optional: Generate Voiced Dialogue with Fish Audio (`fish.audio`)
+Out of the box, Lady Vesper speaks with built-in mood-matched vocal synthesis. To replace those blips with neural voice acting using your own Fish Audio API key (works on their free `s3-pro-free` tier):
+
+```bash
+set FISH_API_KEY=your_fish_audio_key
+python tools/generate_fish_voices.py
+```
+
+Place `assets/voices/` alongside `reflux-roulette.exe` (or the repo root when running `cargo run`) and the game will automatically load and play the `.wav` voice clips.
 
 ### Build from Source
 
@@ -57,15 +70,8 @@ Set inside **The Pandemonium Tavern**, you sit across the mahogany counter from 
 - **Linux:** Standard OpenGL / X11 / ALSA dev packages required by `macroquad`
 - **macOS:** Xcode Command Line Tools
 
-### Build & Run
-
 ```bash
 cargo run --release
-```
-
-### Run Unit Tests & Lints
-
-```bash
 cargo test
 cargo clippy --all-targets -- -D warnings
 ```
@@ -79,25 +85,35 @@ reflux-roulette/
 ├── Cargo.toml
 ├── LICENSE
 ├── README.md
+├── assets/
+│   ├── pandemonium_waltz.mid    # 16-bar 3/4 D harmonic minor tavern waltz
+│   └── fonts/                   # SIL OFL fonts (Cinzel Decorative & Lato)
+├── tools/
+│   └── generate_fish_voices.py  # Optional Fish Audio TTS voice-pack generator
 └── src/
-    ├── main.rs          # Macroquad window & async game loop
+    ├── main.rs                  # Macroquad window & async game loop
+    ├── audio/
+    │   ├── mod.rs               # AudioEngine & Fish Audio voice loader
+    │   ├── midi.rs              # MIDI waltz sequencer & SMF exporter
+    │   └── synth.rs             # Pure-Rust PCM WAV synth (BGM, 14 SFX, voice blips)
     ├── game/
-    │   ├── mod.rs       # Engine module exports
-    │   ├── rng.rs       # Deterministic xorshift64* PRNG
-    │   ├── types.rs     # Drinks, cards, rule breakdowns, endings, events
-    │   ├── ai.rs        # Lady Vesper glass selection & deception AI
-    │   ├── ledger.rs    # Persistent JSON Endings Ledger
-    │   └── engine.rs    # Pure state machine + deterministic unit tests
+    │   ├── mod.rs               # Engine module exports
+    │   ├── rng.rs               # Deterministic xorshift64* PRNG
+    │   ├── types.rs             # Drinks, cards, rule breakdowns, endings, events
+    │   ├── ai.rs                # Lady Vesper glass selection & deception AI
+    │   ├── ledger.rs            # Persistent JSON Endings Ledger
+    │   └── engine.rs            # Pure state machine + deterministic unit tests
     └── ui/
-        ├── mod.rs       # Screen routing, particles, floating popups, shortcuts
-        ├── theme.rs     # Gothic tavern palette, viewport scaling, chaos FX
-        ├── character.rs # Procedural 2D portrait & expressions for Lady Vesper
-        ├── table.rs     # Bar counter, scoreboard, glasses, Trick Card fan
-        └── screens.rs   # Title, How-to-Play, Endings Ledger, Ending screen
+        ├── mod.rs               # Screen routing, typewriter dialogue, particles, FX
+        ├── theme.rs             # Embedded fonts, palette, viewport scaling, chaos FX
+        ├── character.rs         # Lady Vesper portrait & typewriter dialogue box
+        ├── table.rs             # Bar counter, scoreboard, glasses, Trick Card fan
+        └── screens.rs           # Title, How-to-Play, Endings Ledger, Ending screen
 ```
 
 ---
 
-## License
+## Credits & License
 
-Released under the [MIT License](LICENSE).
+- **Typography:** [Cinzel Decorative](assets/fonts/OFL-CinzelDecorative.txt) and [Lato](assets/fonts/OFL-Lato.txt) licensed under the SIL Open Font License 1.1.
+- **Code:** Released under the [MIT License](LICENSE).

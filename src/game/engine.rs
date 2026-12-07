@@ -65,6 +65,7 @@ pub struct GameState {
     pub warden_iron_stomach: bool,
     pub warden_mood: WardenMood,
     pub warden_dialogue: String,
+    pub warden_cue: &'static str,
     pub patron_tip: PatronTip,
     pub log: Vec<String>,
     pub recent_events: Vec<TurnEvent>,
@@ -99,6 +100,7 @@ impl GameState {
             warden_dialogue:
                 "Step up to the mahogany, challenger. Let us see whose resolve breaks first."
                     .to_owned(),
+            warden_cue: "intro",
             patron_tip: PATRON_TIPS[0],
             log: vec!["Round 1 begins at The Pandemonium Tavern.".to_owned()],
             recent_events: Vec::new(),
@@ -212,6 +214,7 @@ impl GameState {
                 ));
                 self.warden_dialogue =
                     "Peeking under the rim? Careful—knowledge rarely softens the pour.".to_owned();
+                self.warden_cue = "glass_peek";
             }
             TrickCard::SleightSwap => {
                 let idx = target_glass.expect("validated above");
@@ -224,6 +227,7 @@ impl GameState {
                 self.warden_mood = WardenMood::Intrigued;
                 self.warden_dialogue =
                     "Quick fingers. Let us see whether your sleight hits its mark.".to_owned();
+                self.warden_cue = "sleight_swap";
             }
             TrickCard::SpiritumInject => {
                 let idx = target_glass.expect("validated above");
@@ -237,6 +241,7 @@ impl GameState {
                 self.warden_mood = WardenMood::Rattled;
                 self.warden_dialogue =
                     "Violet fire in a shot glass... bold play, challenger.".to_owned();
+                self.warden_cue = "spiritum_inject";
             }
             TrickCard::DilutePour => {
                 let idx = target_glass.expect("validated above");
@@ -244,6 +249,9 @@ impl GameState {
                 let after = before.diluted();
                 self.glasses[idx].drink = after;
                 self.glasses[idx].diluted = true;
+                self.warden_dialogue =
+                    "Softening the edge of a dark pour? Wise—or hesitant.".to_owned();
+                self.warden_cue = "dilute_pour";
                 self.push_log(format!(
                     "Dilute Pour: Glass #{} softened to {}.",
                     idx + 1,
@@ -260,6 +268,7 @@ impl GameState {
                 self.warden_mood = WardenMood::Rattled;
                 self.warden_dialogue =
                     "Turning etiquette against the house? Very well—watch me drink.".to_owned();
+                self.warden_cue = "pass_tray";
                 if let Some(warden_idx) = ai::choose_warden_glass(self, &mut self.rng.clone()) {
                     // Advance internal rng deterministically alongside choice.
                     let _ = self.rng.next_u64();
@@ -274,6 +283,7 @@ impl GameState {
                 self.warden_dialogue =
                     "Mint and salt water? Keeping a cool head only delays the inevitable."
                         .to_owned();
+                self.warden_cue = "palate_cleanser";
             }
         }
 
@@ -316,18 +326,22 @@ impl GameState {
             self.warden_dialogue =
                 "Three frost shocks in a row?! Stop—your Soul Stability just shattered!"
                     .to_owned();
+            self.warden_cue = "ending_void";
             self.push_log("Ending triggered: The Void Blackout!");
             self.phase = GamePhase::GameOver(EndingKind::VoidBlackout);
             return Ok(());
         }
 
         self.warden_mood = WardenMood::Intrigued;
-        self.warden_dialogue = if self.consecutive_ice_shocks == 2 {
-            "One more frost shock and your Soul Stability fractures completely."
+        if self.consecutive_ice_shocks == 2 {
+            self.warden_dialogue =
+                "One more frost shock and your Soul Stability fractures completely.".to_owned();
+            self.warden_cue = "ice_shock_warn";
         } else {
-            "Cold underworld ice to steady the pulse. Desperate, yet effective."
+            self.warden_dialogue =
+                "Cold underworld ice to steady the pulse. Desperate, yet effective.".to_owned();
+            self.warden_cue = "ice_shock";
         }
-        .to_owned();
         Ok(())
     }
 
@@ -397,6 +411,7 @@ impl GameState {
             self.warden_mood = WardenMood::Shocked;
             self.warden_dialogue =
                 "196-proof Spiritum at the brink?! That glass just ignited!".to_owned();
+            self.warden_cue = "ending_cocktail";
             self.push_log("Ending triggered: Sovereign's Cocktail!");
             self.phase = GamePhase::GameOver(EndingKind::SovereignsCocktail);
             return Ok(());
@@ -497,7 +512,9 @@ impl GameState {
         self.patron_tip = PATRON_TIPS[tip_idx];
         self.phase = GamePhase::PlayerTurn;
         self.refresh_warden_mood();
-        self.warden_dialogue = self.dialogue_for_round_start();
+        let (line, cue) = self.dialogue_for_round_start();
+        self.warden_dialogue = line;
+        self.warden_cue = cue;
     }
 
     /// Clears transient UI events after the frame consumes them.
@@ -549,6 +566,7 @@ impl GameState {
             self.warden_mood = WardenMood::Defeated;
             self.warden_dialogue =
                 "Neither of us... kept our footing. A stalemate in Pandemonium.".to_owned();
+            self.warden_cue = "ending_mutual";
             self.push_log("Ending triggered: Mutual Collapse!");
             self.phase = GamePhase::GameOver(EndingKind::MutualCollapse);
         } else if warden_down {
@@ -560,18 +578,21 @@ impl GameState {
             if trick_spiritum {
                 self.warden_dialogue =
                     "196-proof Spiritum... slipped right into my glass. Well played.".to_owned();
+                self.warden_cue = "ending_high_roller";
                 self.push_log("Ending triggered: High Roller's Triumph!");
                 self.phase = GamePhase::GameOver(EndingKind::HighRollersTriumph);
             } else if self.player_intox <= 4 && self.total_ice_shocks == 0 {
                 self.warden_dialogue =
                     "Not a tremble, not a shard of ice. You outmatched the house cleanly."
                         .to_owned();
+                self.warden_cue = "ending_iron";
                 self.push_log("Ending triggered: Iron Constitution!");
                 self.phase = GamePhase::GameOver(EndingKind::IronConstitution);
             } else {
                 self.warden_dialogue =
                     "Well poured, challenger. The tavern doors are unlocked—till we meet again."
                         .to_owned();
+                self.warden_cue = "ending_dawn";
                 self.push_log("Ending triggered: Dawn at the Door!");
                 self.phase = GamePhase::GameOver(EndingKind::DawnAtTheDoor);
             }
@@ -580,6 +601,7 @@ impl GameState {
             self.warden_dialogue =
                 "Last call, challenger. Settle onto the stool—Pandemonium keeps its debtors."
                     .to_owned();
+            self.warden_cue = "ending_last_call";
             self.push_log("Ending triggered: Last Call in Limbo!");
             self.phase = GamePhase::GameOver(EndingKind::LastCall);
         }
@@ -694,32 +716,41 @@ impl GameState {
         };
     }
 
-    fn dialogue_for_round_start(&self) -> String {
+    fn dialogue_for_round_start(&self) -> (String, &'static str) {
         match self.active_deception {
-            WardenDeception::TripleTabOrder => {
+            WardenDeception::TripleTabOrder => (
                 "Bartender, ring the bell—Triple Tab! Let's see how heavy those coins feel now."
-                    .to_owned()
-            }
-            WardenDeception::VelvetSwap => {
+                    .to_owned(),
+                "triple_tab",
+            ),
+            WardenDeception::VelvetSwap => (
                 "A flick of the fan, a shift of the wood. Are you certain where the dark pour sits?"
-                    .to_owned()
-            }
-            WardenDeception::HousePour => {
+                    .to_owned(),
+                "velvet_swap",
+            ),
+            WardenDeception::HousePour => (
                 "Compliments of the cellar: one of those glasses now carries an extra kick."
-                    .to_owned()
-            }
-            WardenDeception::IronStomach => {
+                    .to_owned(),
+                "house_pour",
+            ),
+            WardenDeception::IronStomach => (
                 "Even underworld liquor bends to discipline. My next pour hits half as hard."
-                    .to_owned()
-            }
+                    .to_owned(),
+                "iron_stomach",
+            ),
             _ => match self.warden_mood {
-                WardenMood::Rattled => {
-                    "Don't mistake a steady coat for surrender. Choose your glass.".to_owned()
-                }
-                WardenMood::Tipsy => {
-                    "The candlelight's warming up nicely... your move, challenger.".to_owned()
-                }
-                _ => "Fresh tray on the counter. Pick your poison.".to_owned(),
+                WardenMood::Rattled => (
+                    "Don't mistake a steady coat for surrender. Choose your glass.".to_owned(),
+                    "round_rattled",
+                ),
+                WardenMood::Tipsy => (
+                    "The candlelight's warming up nicely... your move, challenger.".to_owned(),
+                    "round_tipsy",
+                ),
+                _ => (
+                    "Fresh tray on the counter. Pick your poison.".to_owned(),
+                    "round_standard",
+                ),
             },
         }
     }

@@ -5,16 +5,20 @@ pub mod theme;
 
 use macroquad::prelude::*;
 
+use crate::audio::synth::SfxKind;
+use crate::audio::AudioEngine;
 use crate::game::engine::GameState;
 use crate::game::ledger::EndingsLedger;
 use crate::game::rng::GameRng;
-use crate::game::types::{EndingKind, GamePhase, TrickCard, TurnEvent};
+use crate::game::types::{DrinkKind, EndingKind, GamePhase, TrickCard, TurnEvent};
 use crate::ui::screens::{
     draw_ending_overlay, draw_endings_gallery, draw_how_to_play, draw_title_screen, ScreenAction,
 };
-use crate::ui::table::{draw_game_table, glass_rect, FloatingPopup, Particle, TableAction};
+use crate::ui::table::{
+    draw_game_table, glass_rect, FloatingPopup, HoverTarget, Particle, TableAction,
+};
 use crate::ui::theme::{
-    drink_color, AMBER_CANDLE, BRASS, CREAM_TEXT, CRIMSON_BRIGHT, FROST_CYAN, Viewport,
+    drink_color, UiFonts, Viewport, AMBER_CANDLE, BRASS, CREAM_TEXT, CRIMSON_BRIGHT, FROST_CYAN,
     VIOLET_SPIRITUM,
 };
 
@@ -26,13 +30,20 @@ enum ActiveScreen {
     EndingsGallery,
 }
 
-/// Top-level UI controller driving animations, particles, input, and screens.
+/// Top-level UI controller driving fonts, audio, typewriter dialogue, particles, and screens.
 pub struct App {
     screen: ActiveScreen,
+    fonts: UiFonts,
+    audio: AudioEngine,
     state: GameState,
     ledger: EndingsLedger,
     recorded_ending: Option<EndingKind>,
     newly_unlocked_ending: bool,
+    dialogue_source: String,
+    dialogue_chars_shown: usize,
+    typewriter_accum: f32,
+    using_fish_voice_clip: bool,
+    last_hover: HoverTarget,
     disp_player_intox: f32,
     disp_warden_intox: f32,
     shake: f32,
@@ -44,16 +55,30 @@ pub struct App {
 }
 
 impl App {
-    /// Initializes the UI application and loads persistent Endings Ledger progress.
-    pub fn new() -> Self {
+    /// Initializes embedded fonts, MIDI/SFX/Fish Audio engine, and persistent ledger.
+    pub async fn load() -> Self {
         let mut rng = GameRng::from_system_time();
         let seed = rng.next_u64();
+        let fonts = UiFonts::load();
+        let mut audio = AudioEngine::load().await;
+        audio.start_bgm();
+
+        let state = GameState::new(seed);
+        let dialogue_source = state.warden_dialogue.clone();
+
         Self {
             screen: ActiveScreen::Title,
-            state: GameState::new(seed),
+            fonts,
+            audio,
+            state,
             ledger: EndingsLedger::load(),
             recorded_ending: None,
             newly_unlocked_ending: false,
+            dialogue_source,
+            dialogue_chars_shown: 0,
+            typewriter_accum: 0.0,
+            using_fish_voice_clip: false,
+            last_hover: HoverTarget::None,
             disp_player_intox: 0.0,
             disp_warden_intox: 0.0,
             shake: 0.0,
@@ -70,11 +95,19 @@ impl App {
         self.should_quit
     }
 
-    /// Advances animations, ambient embers, and match events.
+    /// Advances animations, typewriter voice synthesis, ambient embers, and match events.
     pub fn update(&mut self, dt: f32) {
         let dt = dt.min(0.05);
         self.time += dt;
         self.shake = (self.shake - dt * 2.4).max(0.0);
+
+        if is_key_pressed(KeyCode::M) {
+            self.audio.toggle_bgm();
+            self.audio.play_sfx(SfxKind::UiClick);
+        }
+        if is_key_pressed(KeyCode::V) {
+            self.audio.toggle_sfx();
+        }
 
         let lerp_speed = (dt * 7.5).min(1.0);
         self.disp_player_intox +=
@@ -82,22 +115,20 @@ impl App {
         self.disp_warden_intox +=
             (self.state.warden_intox as f32 - self.disp_warden_intox) * lerp_speed;
 
-        // Spawn ambient golden candle embers while playing
         if matches!(self.screen, ActiveScreen::Playing) && self.fx_rng.chance(dt * 8.0) {
-            let cx = if self.fx_rng.chance(0.5) { 318.0 } else { 962.0 };
+            let cx = if self.fx_rng.chance(0.5) { 312.0 } else { 968.0 };
             self.particles.push(Particle {
-                x: cx + (self.fx_rng.gen_range(24) as f32 - 12.0),
-                y: 320.0,
+                x: cx + (self.fx_rng.gen_range(22) as f32 - 11.0),
+                y: 288.0,
                 vx: (self.fx_rng.gen_range(20) as f32 - 10.0) * 0.8,
-                vy: -24.0 - self.fx_rng.gen_range(24) as f32,
-                life: 1.5,
-                max_life: 1.5,
+                vy: -24.0 - self.fx_rng.gen_range(22) as f32,
+                life: 1.4,
+                max_life: 1.4,
                 size: 2.2,
                 color: AMBER_CANDLE,
             });
         }
 
-        // Update particles & floating text
         for p in &mut self.particles {
             p.x += p.vx * dt;
             p.y += p.vy * dt;
@@ -114,66 +145,137 @@ impl App {
         if matches!(self.screen, ActiveScreen::Playing) {
             self.handle_keyboard_shortcuts();
             self.consume_turn_events();
+            self.update_dialogue_typewriter(dt);
             self.check_record_ending();
         }
     }
 
-    /// Renders the active screen and dispatches clicked actions.
+    /// Renders the active screen and dispatches clicked actions + hover SFX.
     pub fn draw(&mut self) {
         let vp = Viewport::current();
         let mouse = vp.mouse_virtual();
-
-        match self.screen {
-            ActiveScreen::Title => match draw_title_screen(vp, mouse, &self.ledger, self.time) {
-                ScreenAction::StartGame => self.start_new_match(),
-                ScreenAction::OpenHowToPlay => {
-                    self.screen = ActiveScreen::HowToPlay { from_match: false };
-                }
-                ScreenAction::OpenLedger => self.screen = ActiveScreen::EndingsGallery,
-                ScreenAction::Quit => self.should_quit = true,
-                _ => {}
-            },
-            ActiveScreen::HowToPlay { from_match } => {
-                match draw_how_to_play(vp, mouse, from_match) {
-                    ScreenAction::ResumeGame => self.screen = ActiveScreen::Playing,
-                    ScreenAction::BackToTitle => self.screen = ActiveScreen::Title,
+        let next_hover = match self.screen {
+            ActiveScreen::Title => {
+                let out = draw_title_screen(
+                    vp,
+                    &self.fonts,
+                    mouse,
+                    &self.ledger,
+                    self.audio.bgm_enabled(),
+                    self.audio.sfx_enabled(),
+                    self.audio.has_fish_voices(),
+                    self.time,
+                );
+                match out.action {
+                    ScreenAction::StartGame => {
+                        self.audio.play_sfx(SfxKind::UiClick);
+                        self.start_new_match();
+                    }
+                    ScreenAction::OpenHowToPlay => {
+                        self.audio.play_sfx(SfxKind::UiClick);
+                        self.screen = ActiveScreen::HowToPlay { from_match: false };
+                    }
+                    ScreenAction::OpenLedger => {
+                        self.audio.play_sfx(SfxKind::UiClick);
+                        self.screen = ActiveScreen::EndingsGallery;
+                    }
+                    ScreenAction::ToggleBgm => {
+                        self.audio.toggle_bgm();
+                        self.audio.play_sfx(SfxKind::UiClick);
+                    }
+                    ScreenAction::ToggleSfx => {
+                        self.audio.toggle_sfx();
+                        self.audio.play_sfx(SfxKind::UiClick);
+                    }
+                    ScreenAction::Quit => {
+                        self.audio.play_sfx(SfxKind::UiClick);
+                        self.should_quit = true;
+                    }
                     _ => {}
                 }
+                out.hovered
+            }
+            ActiveScreen::HowToPlay { from_match } => {
+                let out = draw_how_to_play(vp, &self.fonts, mouse, from_match);
+                match out.action {
+                    ScreenAction::ResumeGame => {
+                        self.audio.play_sfx(SfxKind::UiClick);
+                        self.screen = ActiveScreen::Playing;
+                    }
+                    ScreenAction::BackToTitle => {
+                        self.audio.play_sfx(SfxKind::UiClick);
+                        self.screen = ActiveScreen::Title;
+                    }
+                    _ => {}
+                }
+                out.hovered
             }
             ActiveScreen::EndingsGallery => {
-                if draw_endings_gallery(vp, mouse, &self.ledger) == ScreenAction::BackToTitle {
+                let out = draw_endings_gallery(vp, &self.fonts, mouse, &self.ledger);
+                if out.action == ScreenAction::BackToTitle {
+                    self.audio.play_sfx(SfxKind::UiClick);
                     self.screen = ActiveScreen::Title;
                 }
+                out.hovered
             }
             ActiveScreen::Playing => {
-                let table_action = draw_game_table(
+                let visible_dialogue = self.visible_dialogue();
+                let table_out = draw_game_table(
                     vp,
+                    &self.fonts,
                     mouse,
                     &self.state,
+                    &visible_dialogue,
                     self.disp_player_intox,
                     self.disp_warden_intox,
+                    self.audio.bgm_enabled(),
+                    self.audio.sfx_enabled(),
                     self.time,
                     self.shake,
                     &self.particles,
                     &self.popups,
                 );
-                self.handle_table_action(table_action);
+                let mut h = table_out.hovered;
+                self.handle_table_action(table_out.action);
 
                 if let GamePhase::GameOver(ending) = self.state.phase {
-                    match draw_ending_overlay(
+                    let out = draw_ending_overlay(
                         vp,
+                        &self.fonts,
                         mouse,
                         &self.state,
                         ending,
                         self.newly_unlocked_ending,
-                    ) {
-                        ScreenAction::StartGame => self.start_new_match(),
-                        ScreenAction::OpenLedger => self.screen = ActiveScreen::EndingsGallery,
-                        ScreenAction::BackToTitle => self.screen = ActiveScreen::Title,
+                    );
+                    h = out.hovered;
+                    match out.action {
+                        ScreenAction::StartGame => {
+                            self.audio.play_sfx(SfxKind::UiClick);
+                            self.start_new_match();
+                        }
+                        ScreenAction::OpenLedger => {
+                            self.audio.play_sfx(SfxKind::UiClick);
+                            self.screen = ActiveScreen::EndingsGallery;
+                        }
+                        ScreenAction::BackToTitle => {
+                            self.audio.play_sfx(SfxKind::UiClick);
+                            self.screen = ActiveScreen::Title;
+                        }
                         _ => {}
                     }
                 }
+                h
             }
+        };
+
+        if next_hover != self.last_hover {
+            match next_hover {
+                HoverTarget::None => {}
+                HoverTarget::Button(_) => self.audio.play_sfx(SfxKind::UiHover),
+                HoverTarget::Card(_) => self.audio.play_sfx(SfxKind::CardHover),
+                HoverTarget::Glass(_) => self.audio.play_sfx(SfxKind::GlassHover),
+            }
+            self.last_hover = next_hover;
         }
     }
 
@@ -188,19 +290,86 @@ impl App {
         self.particles.clear();
         self.popups.clear();
         self.screen = ActiveScreen::Playing;
+        self.begin_dialogue_line();
+    }
+
+    fn begin_dialogue_line(&mut self) {
+        self.dialogue_source = self.state.warden_dialogue.clone();
+        self.dialogue_chars_shown = 0;
+        self.typewriter_accum = 0.0;
+        self.using_fish_voice_clip = self.audio.play_dialogue_cue(self.state.warden_cue);
+    }
+
+    fn update_dialogue_typewriter(&mut self, dt: f32) {
+        if self.state.warden_dialogue != self.dialogue_source {
+            self.begin_dialogue_line();
+        }
+        let total_chars = self.dialogue_source.chars().count();
+        if self.dialogue_chars_shown >= total_chars {
+            return;
+        }
+        self.typewriter_accum += dt * 46.0;
+        let step = self.typewriter_accum as usize;
+        if step > 0 {
+            self.typewriter_accum -= step as f32;
+            let prev = self.dialogue_chars_shown;
+            self.dialogue_chars_shown = (prev + step).min(total_chars);
+            if !self.using_fish_voice_clip {
+                let mut spoke = false;
+                for (idx, ch) in self
+                    .dialogue_source
+                    .chars()
+                    .enumerate()
+                    .skip(prev)
+                    .take(self.dialogue_chars_shown - prev)
+                {
+                    if !ch.is_whitespace() && idx % 3 == 0 {
+                        spoke = true;
+                        break;
+                    }
+                }
+                if spoke {
+                    self.audio.play_voice_blip(self.state.warden_mood);
+                }
+            }
+        }
+    }
+
+    fn visible_dialogue(&self) -> String {
+        self.dialogue_source
+            .chars()
+            .take(self.dialogue_chars_shown)
+            .collect()
     }
 
     fn handle_table_action(&mut self, action: TableAction) {
         match action {
             TableAction::None => {}
             TableAction::OpenRules => {
+                self.audio.play_sfx(SfxKind::UiClick);
                 self.screen = ActiveScreen::HowToPlay { from_match: true };
             }
             TableAction::BackToMenu => {
+                self.audio.play_sfx(SfxKind::UiClick);
                 self.screen = ActiveScreen::Title;
+            }
+            TableAction::ToggleBgm => {
+                self.audio.toggle_bgm();
+                self.audio.play_sfx(SfxKind::UiClick);
+            }
+            TableAction::ToggleSfx => {
+                self.audio.toggle_sfx();
+                self.audio.play_sfx(SfxKind::UiClick);
+            }
+            TableAction::ReplayVoice => {
+                self.begin_dialogue_line();
+                if !self.using_fish_voice_clip {
+                    self.audio.play_voice_blip(self.state.warden_mood);
+                }
             }
             TableAction::CancelTargeting => {
                 if matches!(self.state.phase, GamePhase::SelectingGlassForCard(_)) {
+                    self.audio.play_sfx(SfxKind::UiClick);
                     self.state.phase = GamePhase::PlayerTurn;
                 }
             }
@@ -208,6 +377,7 @@ impl App {
                 let _ = self.state.use_ice_shard_shock();
             }
             TableAction::NextRound => {
+                self.audio.play_sfx(SfxKind::UiClick);
                 self.state.advance_round();
             }
             TableAction::SelectCard(card) => {
@@ -230,6 +400,7 @@ impl App {
             return;
         }
         if card.needs_target_glass() {
+            self.audio.play_sfx(SfxKind::UiClick);
             if self.state.phase == GamePhase::SelectingGlassForCard(card) {
                 self.state.phase = GamePhase::PlayerTurn;
             } else {
@@ -243,8 +414,10 @@ impl App {
     fn handle_keyboard_shortcuts(&mut self) {
         if is_key_pressed(KeyCode::Escape) {
             if matches!(self.state.phase, GamePhase::SelectingGlassForCard(_)) {
+                self.audio.play_sfx(SfxKind::UiClick);
                 self.state.phase = GamePhase::PlayerTurn;
             } else if !matches!(self.state.phase, GamePhase::GameOver(_)) {
+                self.audio.play_sfx(SfxKind::UiClick);
                 self.screen = ActiveScreen::Title;
             }
             return;
@@ -253,6 +426,7 @@ impl App {
         if self.state.phase == GamePhase::RoundInterlude
             && (is_key_pressed(KeyCode::Space) || is_key_pressed(KeyCode::Enter))
         {
+            self.audio.play_sfx(SfxKind::UiClick);
             self.state.advance_round();
             return;
         }
@@ -262,7 +436,7 @@ impl App {
             return;
         }
 
-        let keys = [
+        let card_keys = [
             KeyCode::Key1,
             KeyCode::Key2,
             KeyCode::Key3,
@@ -270,9 +444,25 @@ impl App {
             KeyCode::Key5,
             KeyCode::Key6,
         ];
-        for (i, key) in keys.into_iter().enumerate() {
+        for (i, key) in card_keys.into_iter().enumerate() {
             if is_key_pressed(key) {
                 self.trigger_card(TrickCard::ALL[i]);
+                return;
+            }
+        }
+
+        let glass_keys = [KeyCode::Q, KeyCode::W, KeyCode::E, KeyCode::R, KeyCode::T];
+        for (idx, key) in glass_keys.into_iter().enumerate() {
+            if is_key_pressed(key) && idx < self.state.glasses.len() {
+                match self.state.phase {
+                    GamePhase::SelectingGlassForCard(card) => {
+                        let _ = self.state.play_card(card, Some(idx));
+                    }
+                    GamePhase::PlayerTurn => {
+                        let _ = self.state.player_pick_glass(idx);
+                    }
+                    _ => {}
+                }
                 break;
             }
         }
@@ -289,10 +479,18 @@ impl App {
                     delta,
                     coins_gained,
                 } => {
+                    let sfx = if drink == DrinkKind::Spiritum {
+                        SfxKind::DrinkSpiritum
+                    } else if delta >= 3 {
+                        SfxKind::DrinkHeavy
+                    } else {
+                        SfxKind::DrinkMild
+                    };
+                    self.audio.play_sfx(sfx);
+
                     let (gx, gy, gw, _) = glass_rect(glass_idx, total);
                     let cx = gx + gw * 0.5;
-                    let col = drink_color(drink);
-                    self.spawn_burst(cx, gy + 45.0, col, 16);
+                    self.spawn_burst(cx, gy + 45.0, drink_color(drink), 16);
                     let label = if coins_gained > 0 {
                         format!("{:+} INTOX | +{}c", delta, coins_gained)
                     } else {
@@ -315,12 +513,21 @@ impl App {
                     drink,
                     delta,
                 } => {
+                    let sfx = if drink == DrinkKind::Spiritum {
+                        SfxKind::DrinkSpiritum
+                    } else if delta >= 3 {
+                        SfxKind::DrinkHeavy
+                    } else {
+                        SfxKind::DrinkMild
+                    };
+                    self.audio.play_sfx(sfx);
+
                     let (gx, gy, gw, _) = glass_rect(glass_idx, total);
                     let cx = gx + gw * 0.5;
                     self.spawn_burst(cx, gy + 45.0, drink_color(drink), 14);
                     self.popups.push(FloatingPopup {
-                        x: 640.0,
-                        y: 165.0,
+                        x: 414.0,
+                        y: 120.0,
                         text: format!("VESPER {:+} INTOX", delta),
                         color: VIOLET_SPIRITUM,
                         life: 1.5,
@@ -328,10 +535,11 @@ impl App {
                     });
                 }
                 TurnEvent::IceShockUsed { streak } => {
-                    self.spawn_burst(148.0, 442.0, FROST_CYAN, 24);
+                    self.audio.play_sfx(SfxKind::IceShock);
+                    self.spawn_burst(150.0, 442.0, FROST_CYAN, 24);
                     self.shake = 0.75;
                     self.popups.push(FloatingPopup {
-                        x: 148.0,
+                        x: 150.0,
                         y: 160.0,
                         text: format!("-3 FROST SHOCK ({}/3)", streak),
                         color: FROST_CYAN,
@@ -340,9 +548,10 @@ impl App {
                     });
                 }
                 TurnEvent::CardPlayed(card) => {
+                    self.audio.play_sfx(SfxKind::CardPlay);
                     self.popups.push(FloatingPopup {
                         x: 640.0,
-                        y: 525.0,
+                        y: 505.0,
                         text: card.name().to_uppercase(),
                         color: BRASS,
                         life: 1.1,
@@ -350,10 +559,11 @@ impl App {
                     });
                 }
                 TurnEvent::RuleChanged(rule) => {
+                    self.audio.play_sfx(SfxKind::RuleBreakdown);
                     self.shake = 0.5;
                     self.popups.push(FloatingPopup {
                         x: 460.0,
-                        y: 96.0,
+                        y: 92.0,
                         text: format!("{}!", rule.name()),
                         color: AMBER_CANDLE,
                         life: 1.8,
@@ -361,9 +571,10 @@ impl App {
                     });
                 }
                 TurnEvent::DeceptionTriggered(dec) => {
+                    self.audio.play_sfx(SfxKind::DeceptionSting);
                     self.popups.push(FloatingPopup {
-                        x: 906.0,
-                        y: 96.0,
+                        x: 896.0,
+                        y: 92.0,
                         text: dec.name().to_uppercase(),
                         color: VIOLET_SPIRITUM,
                         life: 1.6,
@@ -371,9 +582,12 @@ impl App {
                     });
                 }
                 TurnEvent::CoinsChanged(delta) => {
+                    if delta > 0 {
+                        self.audio.play_sfx(SfxKind::CoinClink);
+                    }
                     let sign_col = if delta >= 0 { BRASS } else { MUTED_COL };
                     self.popups.push(FloatingPopup {
-                        x: 148.0,
+                        x: 150.0,
                         y: 350.0,
                         text: format!("{:+}c", delta),
                         color: sign_col,
@@ -407,15 +621,14 @@ impl App {
             if self.recorded_ending != Some(ending) {
                 self.recorded_ending = Some(ending);
                 self.newly_unlocked_ending = self.ledger.record_ending(ending);
+                self.audio.play_sfx(if ending.is_victory() {
+                    SfxKind::EndingVictory
+                } else {
+                    SfxKind::EndingDefeat
+                });
             }
         }
     }
 }
 
-const MUTED_COL: Color = Color::new(0.80, 0.48, 0.42, 1.0);
-
-impl Default for App {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+const MUTED_COL: Color = Color::new(0.84, 0.50, 0.42, 1.0);

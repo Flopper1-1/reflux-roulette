@@ -2,15 +2,15 @@ use macroquad::prelude::*;
 
 use crate::game::engine::GameState;
 use crate::game::types::{
-    DrinkKind, GamePhase, RuleBreakdown, ShotGlass, TrickCard, WardenDeception, MAX_INTOXICATION,
-    MAX_SOUL_STABILITY,
+    DrinkKind, GamePhase, RuleBreakdown, ShotGlass, TrickCard, WardenDeception,
+    CRITICAL_INTOXICATION_THRESHOLD, MAX_INTOXICATION, MAX_SOUL_STABILITY,
 };
 use crate::ui::character::draw_lady_vesper;
 use crate::ui::theme::{
-    draw_button, draw_panel, draw_vtext, draw_vtext_centered, draw_wrapped_vtext, drink_color,
-    point_in_rect, ChaosEffect, Viewport, AMBER_CANDLE, BG_MAHOGANY, BG_MAHOGANY_LIGHT, BG_VOID,
-    BG_WALL, BRASS, BRASS_DIM, CREAM_TEXT, CRIMSON_BRIGHT, EMERALD, FROST_CYAN,
-    MUTED_TEXT, PANEL_DARK, PANEL_INNER, VIOLET_SPIRITUM,
+    draw_button, draw_panel, draw_pill, draw_vtext, draw_vtext_centered, draw_wrapped_vtext,
+    drink_color, point_in_rect, ChaosEffect, UiFonts, Viewport, AMBER_CANDLE, BG_MAHOGANY,
+    BG_MAHOGANY_LIGHT, BG_VOID, BG_WALL, BRASS, BRASS_DIM, CREAM_TEXT, CRIMSON_BRIGHT, EMERALD,
+    FROST_CYAN, MUTED_TEXT, PANEL_DARK, PANEL_INNER, VIOLET_SPIRITUM,
 };
 
 /// Ambient ember, frost, or spark particle.
@@ -37,6 +37,15 @@ pub struct FloatingPopup {
     pub max_life: f32,
 }
 
+/// Identifies the currently hovered interactive region so hover SFX play once on enter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoverTarget {
+    None,
+    Button(&'static str),
+    Glass(usize),
+    Card(usize),
+}
+
 /// Interactive actions produced by clicking elements on the tavern table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TableAction {
@@ -46,93 +55,94 @@ pub enum TableAction {
     CancelTargeting,
     UseIceShock,
     NextRound,
+    ReplayVoice,
+    ToggleBgm,
+    ToggleSfx,
     OpenRules,
     BackToMenu,
 }
 
+/// Output of drawing the tavern table for one frame.
+pub struct TableOutput {
+    pub action: TableAction,
+    pub hovered: HoverTarget,
+}
+
 /// Computes the virtual `(x, y, w, h)` hitbox of glass `idx` out of `total` glasses.
 pub fn glass_rect(idx: usize, total: usize) -> (f32, f32, f32, f32) {
-    let spacing = if total >= 5 { 104.0 } else { 124.0 };
+    let spacing = if total >= 5 { 114.0 } else { 134.0 };
     let total_w = total as f32 * spacing;
-    let start_x = 640.0 - total_w * 0.5 + (spacing - 82.0) * 0.5;
+    let start_x = 640.0 - total_w * 0.5 + (spacing - 92.0) * 0.5;
     let x = start_x + idx as f32 * spacing;
-    (x, 386.0, 82.0, 122.0)
+    (x, 344.0, 92.0, 144.0)
 }
 
 /// Computes the virtual `(x, y, w, h)` hitbox of trick card slot `slot` (0..6).
 pub fn card_rect(slot: usize) -> (f32, f32, f32, f32) {
-    let card_w = 178.0;
-    let gap = 14.0;
+    let card_w = 196.0;
+    let gap = 12.0;
     let total_w = 6.0 * card_w + 5.0 * gap;
     let start_x = 640.0 - total_w * 0.5;
     let x = start_x + slot as f32 * (card_w + gap);
-    (x, 566.0, card_w, 134.0)
+    (x, 558.0, card_w, 146.0)
 }
 
 /// Draws the candlelit tavern backdrop, shelves, mahogany counter, and ambient embers.
 pub fn draw_tavern_backdrop(vp: Viewport, time: f32, chaos: ChaosEffect, particles: &[Particle]) {
     clear_background(BG_VOID);
-
-    // Main tavern wall
     draw_rectangle(vp.sx(0.0), vp.sy(0.0), vp.s(1280.0), vp.s(720.0), BG_WALL);
 
     // Back liquor shelves
-    for shelf_y in [124.0, 214.0, 304.0] {
+    for shelf_y in [120.0, 206.0, 290.0] {
         draw_rectangle(
-            vp.sx(270.0 + chaos.sway_x * 0.2),
-            vp.sy(shelf_y + chaos.sway_y * 0.2),
-            vp.s(740.0),
-            vp.s(10.0),
-            Color::new(0.16, 0.09, 0.08, 0.9),
+            vp.sx(295.0 + chaos.sway_x * 0.18),
+            vp.sy(shelf_y + chaos.sway_y * 0.18),
+            vp.s(690.0),
+            vp.s(8.0),
+            Color::new(0.16, 0.09, 0.08, 0.85),
         );
     }
 
-    // Subtle bottle silhouettes on shelves
-    for i in 0..14 {
-        let bx = 290.0 + i as f32 * 51.0 + chaos.sway_x * 0.2;
-        if (535.0..=745.0).contains(&bx) {
-            continue; // keep space behind Lady Vesper clean
+    // Subtle bottle silhouettes on left side of back shelves
+    for i in 0..6 {
+        let bx = 304.0 + i as f32 * 40.0 + chaos.sway_x * 0.18;
+        if bx > 350.0 && bx < 475.0 {
+            continue;
         }
-        let bh = 36.0 + ((i * 17) % 18) as f32;
-        let by = 124.0 - bh + chaos.sway_y * 0.2;
-        let col = if i % 3 == 0 {
-            Color::new(0.18, 0.28, 0.22, 0.72)
-        } else if i % 3 == 1 {
-            Color::new(0.28, 0.14, 0.18, 0.72)
-        } else {
-            Color::new(0.24, 0.19, 0.12, 0.72)
-        };
-        draw_rectangle(vp.sx(bx), vp.sy(by), vp.s(20.0), vp.s(bh), col);
+        let bh = 32.0 + ((i * 19) % 16) as f32;
+        let by = 120.0 - bh + chaos.sway_y * 0.18;
+        let col = Color::new(0.20, 0.14, 0.18, 0.65);
+        draw_rectangle(vp.sx(bx), vp.sy(by), vp.s(18.0), vp.s(bh), col);
         draw_rectangle(
-            vp.sx(bx + 6.0),
-            vp.sy(by - 10.0),
+            vp.sx(bx + 5.0),
+            vp.sy(by - 9.0),
             vp.s(8.0),
-            vp.s(10.0),
+            vp.s(9.0),
             col,
         );
     }
 
-    // Flickering candles flanking the bar
-    for cx in [318.0, 962.0] {
-        let flicker = (time * 8.0 + cx).sin() * 2.5 + (time * 13.0).cos() * 1.5;
-        let glow_r = 68.0 + flicker * 2.5;
+    // Warm flickering candles flanking the stage
+    for cx in [312.0, 968.0] {
+        let flicker = (time * 8.0 + cx).sin() * 2.2 + (time * 13.0).cos() * 1.4;
+        let glow_r = 64.0 + flicker * 2.2;
         draw_circle(
-            vp.sx(cx + chaos.sway_x * 0.3),
-            vp.sy(326.0 + chaos.sway_y * 0.3),
+            vp.sx(cx + chaos.sway_x * 0.25),
+            vp.sy(292.0 + chaos.sway_y * 0.25),
             vp.s(glow_r),
-            Color::new(0.95, 0.60, 0.18, 0.11),
+            Color::new(0.95, 0.60, 0.18, 0.10),
         );
         draw_rectangle(
-            vp.sx(cx - 8.0 + chaos.sway_x * 0.3),
-            vp.sy(336.0 + chaos.sway_y * 0.3),
-            vp.s(16.0),
-            vp.s(38.0),
+            vp.sx(cx - 7.0 + chaos.sway_x * 0.25),
+            vp.sy(302.0 + chaos.sway_y * 0.25),
+            vp.s(14.0),
+            vp.s(30.0),
             CREAM_TEXT,
         );
         draw_circle(
-            vp.sx(cx + chaos.sway_x * 0.3),
-            vp.sy(326.0 + flicker * 0.4 + chaos.sway_y * 0.3),
-            vp.s(6.5),
+            vp.sx(cx + chaos.sway_x * 0.25),
+            vp.sy(294.0 + flicker * 0.35 + chaos.sway_y * 0.25),
+            vp.s(6.0),
             AMBER_CANDLE,
         );
     }
@@ -140,40 +150,40 @@ pub fn draw_tavern_backdrop(vp: Viewport, time: f32, chaos: ChaosEffect, particl
     // Mahogany bar counter
     draw_rectangle(
         vp.sx(0.0),
-        vp.sy(374.0 + chaos.sway_y * 0.35),
+        vp.sy(324.0 + chaos.sway_y * 0.3),
         vp.s(1280.0),
-        vp.s(180.0),
+        vp.s(216.0),
         BG_MAHOGANY,
     );
     draw_rectangle(
         vp.sx(0.0),
-        vp.sy(374.0 + chaos.sway_y * 0.35),
+        vp.sy(324.0 + chaos.sway_y * 0.3),
         vp.s(1280.0),
         vp.s(10.0),
         BG_MAHOGANY_LIGHT,
     );
     draw_line(
         vp.sx(0.0),
-        vp.sy(384.0 + chaos.sway_y * 0.35),
+        vp.sy(334.0 + chaos.sway_y * 0.3),
         vp.sx(1280.0),
-        vp.sy(384.0 + chaos.sway_y * 0.35),
+        vp.sy(334.0 + chaos.sway_y * 0.3),
         vp.s(2.0),
         BRASS_DIM,
     );
 
-    // Lower velvet felt tray area
+    // Lower card felt tray
     draw_rectangle(
         vp.sx(0.0),
-        vp.sy(548.0),
+        vp.sy(540.0),
         vp.s(1280.0),
-        vp.s(172.0),
-        Color::new(0.065, 0.045, 0.068, 0.98),
+        vp.s(180.0),
+        Color::new(0.060, 0.042, 0.066, 0.98),
     );
     draw_line(
         vp.sx(0.0),
-        vp.sy(548.0),
+        vp.sy(540.0),
         vp.sx(1280.0),
-        vp.sy(548.0),
+        vp.sy(540.0),
         vp.s(2.0),
         BRASS_DIM,
     );
@@ -186,48 +196,67 @@ pub fn draw_tavern_backdrop(vp: Viewport, time: f32, chaos: ChaosEffect, particl
     }
 }
 
-/// Renders the entire playable tavern table and returns any triggered user action.
+/// Renders the entire playable tavern table and returns user action + hover target.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_game_table(
     vp: Viewport,
+    fonts: &UiFonts,
     mouse: Vec2,
     state: &GameState,
+    dialogue_visible: &str,
     disp_player_intox: f32,
     disp_warden_intox: f32,
+    bgm_on: bool,
+    sfx_on: bool,
     time: f32,
     shake: f32,
     particles: &[Particle],
     popups: &[FloatingPopup],
-) -> TableAction {
+) -> TableOutput {
     let chaos = ChaosEffect::from_intox(state.player_intox, time, shake);
     draw_tavern_backdrop(vp, time, chaos, particles);
 
-    // Lady Vesper portrait & dialogue
-    draw_lady_vesper(
+    let mut action = TableAction::None;
+    let mut hovered = HoverTarget::None;
+
+    let voice_btn = draw_lady_vesper(
         vp,
+        fonts,
+        mouse,
         state.warden_mood,
         state.warden_intox,
-        &state.warden_dialogue,
+        dialogue_visible,
         time,
         chaos.sway_x,
         chaos.sway_y,
     );
-
-    let mut action = TableAction::None;
+    if voice_btn.hovered {
+        hovered = HoverTarget::Button("voice_replay");
+    }
+    if voice_btn.clicked {
+        action = TableAction::ReplayVoice;
+    }
 
     // -------------------------------------------------------------------------
-    // Top Header: Round Badge, Rule Breakdown Banner, Warden's Deception, Menu
+    // Top Header (`y: 10..84`): Round, Rule Breakdown, Deception, 2x2 Utility
     // -------------------------------------------------------------------------
-    draw_panel(vp, 18.0, 14.0, 168.0, 74.0, PANEL_DARK, BRASS_DIM);
-    draw_vtext(vp, &format!("ROUND {}", state.round), 32.0, 44.0, 24.0, BRASS);
+    draw_panel(vp, 16.0, 10.0, 166.0, 74.0, PANEL_DARK, BRASS_DIM);
+    draw_vtext(
+        vp,
+        &fonts.display,
+        &format!("ROUND {}", state.round),
+        30.0,
+        41.0,
+        24.0,
+        BRASS,
+    );
     let shots_txt = if state.active_rule == RuleBreakdown::DoubleShot {
-        "2 shots each"
+        "2 shots per side"
     } else {
-        "1 shot each"
+        "1 shot per side"
     };
-    draw_vtext(vp, shots_txt, 32.0, 70.0, 16.0, MUTED_TEXT);
+    draw_vtext(vp, &fonts.bold, shots_txt, 30.0, 68.0, 15.5, MUTED_TEXT);
 
-    // Center Rule Breakdown Banner
     let rule_active = state.active_rule != RuleBreakdown::None;
     let rule_border = if state.active_rule == RuleBreakdown::TripleTab {
         CRIMSON_BRIGHT
@@ -236,7 +265,7 @@ pub fn draw_game_table(
     } else {
         BRASS_DIM
     };
-    draw_panel(vp, 200.0, 14.0, 520.0, 74.0, PANEL_DARK, rule_border);
+    draw_panel(vp, 194.0, 10.0, 532.0, 74.0, PANEL_DARK, rule_border);
     let rule_title = if rule_active {
         format!("RULE BREAKDOWN: {}", state.active_rule.name())
     } else {
@@ -244,84 +273,163 @@ pub fn draw_game_table(
     };
     draw_vtext_centered(
         vp,
+        &fonts.display,
         &rule_title,
-        200.0,
-        41.0,
-        520.0,
+        194.0,
+        38.0,
+        532.0,
         21.0,
         if rule_active { rule_border } else { CREAM_TEXT },
     );
     if chaos.chromatic_dx.abs() > 0.25 && rule_active {
         draw_vtext_centered(
             vp,
+            &fonts.display,
             &rule_title,
-            200.0 + chaos.chromatic_dx,
-            41.0,
-            520.0,
+            194.0 + chaos.chromatic_dx,
+            38.0,
+            532.0,
             21.0,
             Color::new(0.85, 0.2, 0.8, 0.35),
         );
     }
     draw_vtext_centered(
         vp,
+        &fonts.bold,
         state.active_rule.summary(),
-        200.0,
-        69.0,
-        520.0,
+        194.0,
+        68.0,
+        532.0,
         16.0,
         MUTED_TEXT,
     );
 
-    // Top-right Warden's Deception Banner
     let dec_active = state.active_deception != WardenDeception::None;
     let dec_border = if dec_active { VIOLET_SPIRITUM } else { BRASS_DIM };
-    draw_panel(vp, 734.0, 14.0, 344.0, 74.0, PANEL_DARK, dec_border);
+    draw_panel(vp, 738.0, 10.0, 316.0, 74.0, PANEL_DARK, dec_border);
     draw_vtext(
         vp,
-        &format!("VESPER'S DECEPTION: {}", state.active_deception.name()),
-        748.0,
-        40.0,
+        &fonts.bold,
+        &format!("VESPER: {}", state.active_deception.name()),
+        752.0,
+        36.0,
         16.5,
         if dec_active { VIOLET_SPIRITUM } else { CREAM_TEXT },
     );
-    draw_vtext(
+    draw_wrapped_vtext(
         vp,
+        &fonts.regular,
         state.active_deception.summary(),
-        748.0,
-        66.0,
-        14.5,
+        752.0,
+        58.0,
+        290.0,
+        14.0,
+        17.0,
         MUTED_TEXT,
     );
 
-    // Top-right Utility Buttons
-    if draw_button(vp, mouse, 1092.0, 14.0, 82.0, 34.0, "RULES", true, BRASS) {
+    // 2x2 Utility buttons (`1066..1264`)
+    let bgm_btn = draw_button(
+        vp,
+        &fonts.bold,
+        mouse,
+        1066.0,
+        10.0,
+        96.0,
+        34.0,
+        if bgm_on { "BGM: ON" } else { "BGM: OFF" },
+        true,
+        if bgm_on { EMERALD } else { MUTED_TEXT },
+        14.0,
+    );
+    if bgm_btn.hovered {
+        hovered = HoverTarget::Button("bgm");
+    }
+    if bgm_btn.clicked {
+        action = TableAction::ToggleBgm;
+    }
+
+    let sfx_btn = draw_button(
+        vp,
+        &fonts.bold,
+        mouse,
+        1168.0,
+        10.0,
+        96.0,
+        34.0,
+        if sfx_on { "SFX: ON" } else { "SFX: OFF" },
+        true,
+        if sfx_on { FROST_CYAN } else { MUTED_TEXT },
+        14.0,
+    );
+    if sfx_btn.hovered {
+        hovered = HoverTarget::Button("sfx");
+    }
+    if sfx_btn.clicked {
+        action = TableAction::ToggleSfx;
+    }
+
+    let rules_btn = draw_button(
+        vp,
+        &fonts.bold,
+        mouse,
+        1066.0,
+        50.0,
+        96.0,
+        34.0,
+        "RULES",
+        true,
+        BRASS,
+        14.5,
+    );
+    if rules_btn.hovered {
+        hovered = HoverTarget::Button("rules");
+    }
+    if rules_btn.clicked {
         action = TableAction::OpenRules;
     }
-    if draw_button(
+
+    let menu_btn = draw_button(
         vp,
+        &fonts.bold,
         mouse,
-        1182.0,
-        14.0,
-        82.0,
+        1168.0,
+        50.0,
+        96.0,
         34.0,
         "MENU",
         true,
         CRIMSON_BRIGHT,
-    ) {
+        14.5,
+    );
+    if menu_btn.hovered {
+        hovered = HoverTarget::Button("menu");
+    }
+    if menu_btn.clicked {
         action = TableAction::BackToMenu;
     }
 
     // -------------------------------------------------------------------------
-    // Left Scoreboard Panel: Intoxication Gauges, Stability, Coins, Ice-Shard
+    // Left Scoreboard (`x: 16..286, y: 96..530`)
     // -------------------------------------------------------------------------
-    draw_panel(vp, 18.0, 104.0, 260.0, 428.0, PANEL_DARK, BRASS_DIM);
-    draw_vtext_centered(vp, "TAVERN SCOREBOARD", 18.0, 130.0, 260.0, 19.0, BRASS);
+    draw_panel(vp, 16.0, 96.0, 270.0, 434.0, PANEL_DARK, BRASS_DIM);
+    draw_vtext_centered(
+        vp,
+        &fonts.display,
+        "SCOREBOARD",
+        16.0,
+        125.0,
+        270.0,
+        19.0,
+        BRASS,
+    );
 
     draw_intox_gauge(
         vp,
-        34.0,
-        146.0,
-        228.0,
+        fonts,
+        32.0,
+        142.0,
+        238.0,
         "YOUR INTOXICATION",
         state.player_intox,
         disp_player_intox,
@@ -329,53 +437,84 @@ pub fn draw_game_table(
     );
     draw_intox_gauge(
         vp,
-        34.0,
-        220.0,
-        228.0,
+        fonts,
+        32.0,
+        214.0,
+        238.0,
         "LADY VESPER",
         state.warden_intox,
         disp_warden_intox,
         0.0,
     );
 
-    // Soul Stability Pips
-    draw_vtext(vp, "SOUL STABILITY", 34.0, 304.0, 16.0, MUTED_TEXT);
+    // Soul Stability Crystals
+    draw_vtext(vp, &fonts.bold, "SOUL STABILITY", 32.0, 300.0, 15.0, MUTED_TEXT);
     for i in 0..MAX_SOUL_STABILITY {
-        let px = 48.0 + i as f32 * 34.0;
-        let py = 326.0;
+        let px = 46.0 + i as f32 * 32.0;
+        let py = 324.0;
         let intact = i < state.soul_stability;
         let col = if intact {
             FROST_CYAN
         } else {
-            Color::new(0.25, 0.22, 0.28, 0.7)
+            Color::new(0.24, 0.20, 0.26, 0.7)
         };
         draw_poly(vp.sx(px), vp.sy(py), 4, vp.s(11.0), 0.0, col);
-        draw_poly_lines(vp.sx(px), vp.sy(py), 4, vp.s(11.0), 0.0, vp.s(1.6), BRASS_DIM);
+        draw_poly_lines(
+            vp.sx(px),
+            vp.sy(py),
+            4,
+            vp.s(11.0),
+            0.0,
+            vp.s(1.6),
+            BRASS_DIM,
+        );
     }
+    let stab_status = match state.soul_stability {
+        3 => ("3/3 STABLE", FROST_CYAN),
+        2 => ("2/3 STRAINED", AMBER_CANDLE),
+        1 => ("1/3 CRITICAL!", CRIMSON_BRIGHT),
+        _ => ("0/3 SHATTERED", CRIMSON_BRIGHT),
+    };
     draw_vtext(
         vp,
-        &format!("{}/3", state.soul_stability),
-        162.0,
-        332.0,
-        17.0,
-        if state.soul_stability <= 1 {
-            CRIMSON_BRIGHT
-        } else {
-            FROST_CYAN
-        },
+        &fonts.bold,
+        stab_status.0,
+        148.0,
+        330.0,
+        15.5,
+        stab_status.1,
     );
 
-    // Skull Coins Counter
-    draw_panel(vp, 34.0, 354.0, 228.0, 48.0, PANEL_INNER, BRASS_DIM);
-    draw_circle(vp.sx(58.0), vp.sy(378.0), vp.s(12.0), BRASS);
-    draw_circle_lines(vp.sx(58.0), vp.sy(378.0), vp.s(12.0), vp.s(1.6), CREAM_TEXT);
+    // Skull Coins Box + Round Income indicator
+    draw_panel(vp, 32.0, 352.0, 238.0, 50.0, PANEL_INNER, BRASS_DIM);
+    draw_circle(vp.sx(56.0), vp.sy(377.0), vp.s(12.0), BRASS);
+    draw_circle_lines(vp.sx(56.0), vp.sy(377.0), vp.s(12.0), vp.s(1.6), CREAM_TEXT);
     draw_vtext(
         vp,
-        &format!("SKULL COINS: {}", state.coins),
-        80.0,
-        385.0,
-        20.0,
+        &fonts.bold,
+        &format!("{} SKULL COINS", state.coins),
+        78.0,
+        383.0,
+        19.0,
         BRASS,
+    );
+    let round_income = if state.active_rule == RuleBreakdown::TripleTab {
+        "+6c/r"
+    } else {
+        "+2c/r"
+    };
+    draw_vtext(
+        vp,
+        &fonts.bold,
+        round_income,
+        220.0,
+        383.0,
+        14.0,
+        if state.active_rule == RuleBreakdown::TripleTab {
+            CRIMSON_BRIGHT
+        } else {
+            EMERALD
+        },
     );
 
     // Ice-Shard Shock Button
@@ -388,31 +527,39 @@ pub fn draw_game_table(
     } else {
         FROST_CYAN
     };
-    if draw_button(
+    let shock_btn = draw_button(
         vp,
+        &fonts.bold,
         mouse,
-        34.0,
+        32.0,
         416.0,
-        228.0,
+        238.0,
         52.0,
-        "ICE-SHARD SHOCK [S]",
+        "ICE-SHARD SHOCK  [S]",
         shock_ready,
         shock_accent,
-    ) {
+        17.0,
+    );
+    if shock_btn.hovered {
+        hovered = HoverTarget::Button("ice_shock");
+    }
+    if shock_btn.clicked {
         action = TableAction::UseIceShock;
     }
+
     let shock_hint = if state.consecutive_ice_shocks >= 2 {
-        "DANGER: NEXT USE = VOID BLACKOUT!"
+        "WARNING: NEXT USE = VOID BLACKOUT!"
     } else {
         "-3 Intox | Resets if skipped 1 round"
     };
     draw_vtext_centered(
         vp,
+        &fonts.bold,
         shock_hint,
-        24.0,
+        22.0,
         488.0,
-        248.0,
-        14.0,
+        258.0,
+        13.5,
         if state.consecutive_ice_shocks >= 2 {
             CRIMSON_BRIGHT
         } else {
@@ -420,90 +567,144 @@ pub fn draw_game_table(
         },
     );
 
-    if state.player_intox >= 11 {
+    if state.player_intox >= CRITICAL_INTOXICATION_THRESHOLD {
         draw_vtext_centered(
             vp,
-            "90%+ INTOX: AVOID SPIRITUM!",
-            24.0,
-            512.0,
-            248.0,
+            &fonts.bold,
+            "90%+ DANGER: AVOID SPIRITUM!",
+            22.0,
+            514.0,
+            258.0,
             14.5,
             VIOLET_SPIRITUM,
         );
     }
 
     // -------------------------------------------------------------------------
-    // Right Panel: Patron Whisper + Compact Tavern Log
+    // Right Panel (`x: 994..1264, y: 96..530`): Patron Whisper + Ledger
     // -------------------------------------------------------------------------
-    draw_panel(vp, 1002.0, 104.0, 260.0, 428.0, PANEL_DARK, BRASS_DIM);
-    draw_vtext(vp, "PATRON WHISPER", 1018.0, 130.0, 17.5, AMBER_CANDLE);
+    draw_panel(vp, 994.0, 96.0, 270.0, 434.0, PANEL_DARK, BRASS_DIM);
     draw_vtext(
         vp,
+        &fonts.display,
+        "PATRON WHISPER",
+        1010.0,
+        124.0,
+        16.5,
+        AMBER_CANDLE,
+    );
+    draw_vtext(
+        vp,
+        &fonts.bold,
         &format!("- {}", state.patron_tip.patron_name),
-        1018.0,
-        152.0,
+        1010.0,
+        148.0,
         14.5,
         BRASS,
     );
     draw_wrapped_vtext(
         vp,
+        &fonts.regular,
         state.patron_tip.quote,
-        1018.0,
-        174.0,
-        228.0,
-        14.5,
-        18.0,
+        1010.0,
+        172.0,
+        238.0,
+        15.0,
+        19.0,
         CREAM_TEXT,
     );
 
     draw_line(
-        vp.sx(1018.0),
-        vp.sy(270.0),
-        vp.sx(1246.0),
-        vp.sy(270.0),
+        vp.sx(1010.0),
+        vp.sy(272.0),
+        vp.sx(1248.0),
+        vp.sy(272.0),
         vp.s(1.2),
         BRASS_DIM,
     );
-    draw_vtext(vp, "TAVERN LEDGER", 1018.0, 294.0, 17.0, BRASS);
-    let mut ly = 318.0;
+    draw_vtext(
+        vp,
+        &fonts.display,
+        "TAVERN LEDGER",
+        1010.0,
+        298.0,
+        16.0,
+        BRASS,
+    );
+
+    let mut ly = 322.0;
     let start_idx = state.log.len().saturating_sub(6);
     for entry in &state.log[start_idx..] {
-        ly = draw_wrapped_vtext(vp, entry, 1018.0, ly, 228.0, 13.5, 16.5, MUTED_TEXT);
-        ly += 4.0;
-        if ly > 515.0 {
+        let accent = if entry.starts_with("You drank") {
+            EMERALD
+        } else if entry.starts_with("Lady Vesper") || entry.starts_with("Warden") {
+            VIOLET_SPIRITUM
+        } else if entry.starts_with("Rule Breakdown") || entry.starts_with("Ending") {
+            CRIMSON_BRIGHT
+        } else {
+            BRASS
+        };
+        draw_rectangle(vp.sx(1010.0), vp.sy(ly - 12.0), vp.s(3.0), vp.s(16.0), accent);
+        ly = draw_wrapped_vtext(
+            vp,
+            &fonts.regular,
+            entry,
+            1020.0,
+            ly,
+            228.0,
+            14.0,
+            17.5,
+            MUTED_TEXT,
+        );
+        ly += 5.0;
+        if ly > 516.0 {
             break;
         }
     }
 
     // -------------------------------------------------------------------------
-    // Center Counter: Tray Preview Ribbon & Shot Glasses
+    // Center Tray Preview Chips (`x: 300..980, y: 264..310`)
     // -------------------------------------------------------------------------
-    draw_panel(vp, 304.0, 326.0, 672.0, 40.0, PANEL_DARK, BRASS_DIM);
-    let mut summary = String::from("TRAY CONTENTS:  ");
+    draw_panel(vp, 300.0, 264.0, 680.0, 44.0, PANEL_DARK, BRASS_DIM);
+    let chip_count = state.tray_preview.len().max(1);
+    let chip_w = ((656.0 - (chip_count as f32 - 1.0) * 8.0) / chip_count as f32).min(150.0);
+    let total_chips_w = chip_count as f32 * chip_w + (chip_count as f32 - 1.0) * 8.0;
+    let chip_start_x = 640.0 - total_chips_w * 0.5;
     for (i, slot) in state.tray_preview.iter().enumerate() {
-        if i > 0 {
-            summary.push_str("  |  ");
-        }
-        match slot {
-            Some(d) => summary.push_str(d.short_label()),
-            None => summary.push_str("??? (Blind)"),
-        }
+        let cx = chip_start_x + i as f32 * (chip_w + 8.0);
+        let (label, col) = match slot {
+            Some(d) => (d.short_label(), drink_color(*d)),
+            None => ("??? (Blind)", MUTED_TEXT),
+        };
+        draw_pill(
+            vp,
+            &fonts.bold,
+            cx,
+            272.0,
+            chip_w,
+            28.0,
+            label,
+            PANEL_INNER,
+            col,
+            CREAM_TEXT,
+            12.5,
+        );
     }
-    draw_vtext_centered(vp, &summary, 304.0, 352.0, 672.0, 15.0, CREAM_TEXT);
 
-    // Targeting or Round Interlude Prompt Banner
+    // Center Interactive Glasses or Round Interlude
     match state.phase {
         GamePhase::SelectingGlassForCard(card) => {
-            draw_panel(vp, 350.0, 514.0, 580.0, 28.0, PANEL_INNER, FROST_CYAN);
+            draw_panel(vp, 330.0, 506.0, 620.0, 28.0, PANEL_INNER, FROST_CYAN);
             draw_vtext_centered(
                 vp,
+                &fonts.bold,
                 &format!(
-                    "SELECT A MYSTERY GLASS FOR {}  (RIGHT-CLICK / ESC TO CANCEL)",
+                    "TARGETING {}: CLICK A GLASS (RIGHT-CLICK / ESC TO CANCEL)",
                     card.name().to_uppercase()
                 ),
-                350.0,
-                533.0,
-                580.0,
+                330.0,
+                525.0,
+                620.0,
                 14.5,
                 FROST_CYAN,
             );
@@ -512,24 +713,41 @@ pub fn draw_game_table(
             }
         }
         GamePhase::RoundInterlude => {
-            if draw_button(
+            let next_btn = draw_button(
                 vp,
+                &fonts.display,
                 mouse,
-                490.0,
-                404.0,
-                300.0,
-                64.0,
+                475.0,
+                394.0,
+                330.0,
+                66.0,
                 "DEAL NEXT ROUND [SPACE]",
                 true,
                 BRASS,
-            ) {
+                19.5,
+            );
+            if next_btn.hovered {
+                hovered = HoverTarget::Button("next_round");
+            }
+            if next_btn.clicked {
                 action = TableAction::NextRound;
             }
         }
-        GamePhase::PlayerTurn | GamePhase::GameOver(_) => {}
+        GamePhase::PlayerTurn => {
+            draw_vtext_centered(
+                vp,
+                &fonts.bold,
+                "CLICK A MYSTERY GLASS TO DRINK (OR KEYS Q / W / E / R / T)",
+                310.0,
+                524.0,
+                660.0,
+                13.5,
+                MUTED_TEXT,
+            );
+        }
+        GamePhase::GameOver(_) => {}
     }
 
-    // Draw Interactive Shot Glasses (when not in RoundInterlude overlay)
     if state.phase != GamePhase::RoundInterlude {
         let total = state.glasses.len();
         for (idx, glass) in state.glasses.iter().enumerate() {
@@ -539,30 +757,34 @@ pub fn draw_game_table(
                     state.phase,
                     GamePhase::PlayerTurn | GamePhase::SelectingGlassForCard(_)
                 );
-            let hovered = can_click && point_in_rect(mouse, gx, gy, gw, gh);
-            let lift = if hovered { -9.0 } else { 0.0 };
+            let glass_hovered = can_click && point_in_rect(mouse, gx, gy, gw, gh);
+            if glass_hovered {
+                hovered = HoverTarget::Glass(idx);
+            }
+            let lift = if glass_hovered { -9.0 } else { 0.0 };
             let is_trapped = state.forced_warden_glass == Some(idx);
 
             draw_shot_glass(
                 vp,
+                fonts,
                 idx,
                 glass,
-                gx + chaos.sway_x * 0.25,
-                gy + lift + chaos.sway_y * 0.25,
+                gx + chaos.sway_x * 0.22,
+                gy + lift + chaos.sway_y * 0.22,
                 gw,
                 gh,
-                hovered,
+                glass_hovered,
                 is_trapped,
                 time,
             );
-            if hovered && is_mouse_button_pressed(MouseButton::Left) {
+            if glass_hovered && is_mouse_button_pressed(MouseButton::Left) {
                 action = TableAction::PickGlass(idx);
             }
         }
     }
 
     // -------------------------------------------------------------------------
-    // Bottom Trick Card Fan
+    // Bottom Trick Card Fan (`y: 558..704`)
     // -------------------------------------------------------------------------
     let selecting_card = match state.phase {
         GamePhase::SelectingGlassForCard(c) => Some(c),
@@ -574,27 +796,30 @@ pub fn draw_game_table(
         let cost = state.card_cost(card);
         let playable = state.can_play_card(card).is_ok();
         let is_selected = selecting_card == Some(card);
-        let hovered = playable && point_in_rect(mouse, cx, cy, cw, ch);
+        let card_hovered = playable && point_in_rect(mouse, cx, cy, cw, ch);
+        if card_hovered {
+            hovered = HoverTarget::Card(slot);
+        }
         let lift = if is_selected {
             -14.0
-        } else if hovered {
+        } else if card_hovered {
             -10.0
         } else {
             0.0
         };
 
         let bg = if is_selected {
-            Color::new(0.20, 0.28, 0.34, 0.98)
-        } else if hovered {
-            Color::new(0.22, 0.14, 0.17, 0.98)
+            Color::new(0.18, 0.28, 0.34, 0.98)
+        } else if card_hovered {
+            Color::new(0.24, 0.14, 0.18, 0.98)
         } else if playable {
             PANEL_DARK
         } else {
-            Color::new(0.08, 0.06, 0.08, 0.72)
+            Color::new(0.08, 0.06, 0.08, 0.76)
         };
         let border = if is_selected {
             FROST_CYAN
-        } else if hovered {
+        } else if card_hovered {
             BRASS
         } else if playable {
             BRASS_DIM
@@ -604,15 +829,35 @@ pub fn draw_game_table(
 
         draw_panel(vp, cx, cy + lift, cw, ch, bg, border);
 
-        // Hotkey & Cost badge
-        draw_vtext(
-            vp,
-            &format!("[{}]", slot + 1),
-            cx + 10.0,
-            cy + lift + 22.0,
-            15.0,
-            MUTED_TEXT,
+        // Colored category top stripe
+        let cat_col = match card {
+            TrickCard::GlassPeek => FROST_CYAN,
+            TrickCard::SleightSwap | TrickCard::PassTheTray => AMBER_CANDLE,
+            TrickCard::SpiritumInject => VIOLET_SPIRITUM,
+            TrickCard::DilutePour | TrickCard::PalateCleanser => EMERALD,
+        };
+        draw_rectangle(
+            vp.sx(cx + 2.0),
+            vp.sy(cy + lift + 2.0),
+            vp.s(cw - 4.0),
+            vp.s(5.0),
+            cat_col,
         );
+
+        draw_pill(
+            vp,
+            &fonts.bold,
+            cx + 10.0,
+            cy + lift + 14.0,
+            30.0,
+            22.0,
+            &format!("{}", slot + 1),
+            PANEL_INNER,
+            BRASS_DIM,
+            CREAM_TEXT,
+            13.0,
+        );
+
         let cost_col = if state.active_rule == RuleBreakdown::TripleTab {
             CRIMSON_BRIGHT
         } else if state.coins >= cost {
@@ -620,48 +865,68 @@ pub fn draw_game_table(
         } else {
             MUTED_TEXT
         };
-        draw_vtext(
+        let cost_label = if state.active_rule == RuleBreakdown::TripleTab {
+            format!("{}c (3x!)", cost)
+        } else {
+            format!("{}c", cost)
+        };
+        draw_pill(
             vp,
-            &format!("{}c", cost),
-            cx + cw - 36.0,
-            cy + lift + 22.0,
-            18.0,
+            &fonts.bold,
+            cx + cw - 72.0,
+            cy + lift + 14.0,
+            62.0,
+            22.0,
+            &cost_label,
+            PANEL_INNER,
             cost_col,
+            cost_col,
+            13.0,
         );
 
         draw_vtext_centered(
             vp,
+            &fonts.bold,
             card.name(),
-            cx + 4.0,
-            cy + lift + 48.0,
-            cw - 8.0,
+            cx + 6.0,
+            cy + lift + 60.0,
+            cw - 12.0,
             17.5,
             if playable { CREAM_TEXT } else { MUTED_TEXT },
         );
         draw_wrapped_vtext(
             vp,
+            &fonts.regular,
             card.description(),
-            cx + 10.0,
-            cy + lift + 72.0,
-            cw - 20.0,
-            14.0,
-            17.0,
-            if playable { MUTED_TEXT } else { Color::new(0.45, 0.42, 0.44, 0.8) },
+            cx + 12.0,
+            cy + lift + 86.0,
+            cw - 24.0,
+            14.5,
+            18.5,
+            if playable {
+                MUTED_TEXT
+            } else {
+                Color::new(0.46, 0.43, 0.46, 0.85)
+            },
         );
 
         if card == TrickCard::PalateCleanser && state.palate_cleanser_cooldown > 0 {
-            draw_vtext_centered(
+            draw_pill(
                 vp,
+                &fonts.bold,
+                cx + 48.0,
+                cy + lift + ch - 26.0,
+                cw - 96.0,
+                20.0,
                 &format!("CD: {}r", state.palate_cleanser_cooldown),
-                cx,
-                cy + lift + ch - 10.0,
-                cw,
-                14.0,
+                PANEL_INNER,
                 CRIMSON_BRIGHT,
+                CRIMSON_BRIGHT,
+                12.5,
             );
         }
 
-        if hovered && is_mouse_button_pressed(MouseButton::Left) {
+        if card_hovered && is_mouse_button_pressed(MouseButton::Left) {
             action = TableAction::SelectCard(card);
         }
     }
@@ -670,7 +935,16 @@ pub fn draw_game_table(
     for pop in popups {
         let alpha = (pop.life / pop.max_life).clamp(0.0, 1.0);
         let col = Color::new(pop.color.r, pop.color.g, pop.color.b, alpha);
-        draw_vtext_centered(vp, &pop.text, pop.x - 90.0, pop.y, 180.0, 21.0, col);
+        draw_vtext_centered(
+            vp,
+            &fonts.bold,
+            &pop.text,
+            pop.x - 100.0,
+            pop.y,
+            200.0,
+            21.0,
+            col,
+        );
     }
 
     // Intoxication Haze / Danger Vignette overlay
@@ -683,12 +957,13 @@ pub fn draw_game_table(
         draw_rectangle(vp.sx(1266.0), vp.sy(0.0), vp.s(14.0), vp.s(720.0), haze);
     }
 
-    action
+    TableOutput { action, hovered }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn draw_intox_gauge(
     vp: Viewport,
+    fonts: &UiFonts,
     x: f32,
     y: f32,
     w: f32,
@@ -698,17 +973,18 @@ fn draw_intox_gauge(
     danger_pulse: f32,
 ) {
     let pct = ((actual as f32 / MAX_INTOXICATION as f32) * 100.0).round() as i32;
-    draw_vtext(vp, label, x, y + 16.0, 16.0, CREAM_TEXT);
+    draw_vtext(vp, &fonts.bold, label, x, y + 16.0, 14.5, CREAM_TEXT);
     draw_vtext(
         vp,
+        &fonts.bold,
         &format!("{}/{} ({}%)", actual, MAX_INTOXICATION, pct),
-        x + w - 96.0,
+        x + w - 92.0,
         y + 16.0,
-        15.5,
+        14.5,
         if actual >= 10 { CRIMSON_BRIGHT } else { BRASS },
     );
 
-    draw_panel(vp, x, y + 24.0, w, 26.0, PANEL_INNER, BRASS_DIM);
+    draw_panel(vp, x, y + 24.0, w, 28.0, PANEL_INNER, BRASS_DIM);
     let fill_frac = (displayed / MAX_INTOXICATION as f32).clamp(0.0, 1.0);
     let bar_col = if actual >= 10 {
         Color::new(
@@ -727,21 +1003,25 @@ fn draw_intox_gauge(
             vp.sx(x + 3.0),
             vp.sy(y + 27.0),
             vp.s((w - 6.0) * fill_frac),
-            vp.s(20.0),
+            vp.s(22.0),
             bar_col,
         );
     }
 
-    // Segment ticks (12 steps)
     for tick in 1..MAX_INTOXICATION {
         let tx = x + 3.0 + ((w - 6.0) * tick as f32 / MAX_INTOXICATION as f32);
+        let tick_col = if tick == CRITICAL_INTOXICATION_THRESHOLD {
+            VIOLET_SPIRITUM
+        } else {
+            Color::new(0.05, 0.03, 0.05, 0.72)
+        };
         draw_line(
             vp.sx(tx),
             vp.sy(y + 24.0),
             vp.sx(tx),
-            vp.sy(y + 50.0),
-            vp.s(1.0),
-            Color::new(0.05, 0.03, 0.05, 0.65),
+            vp.sy(y + 52.0),
+            vp.s(if tick == CRITICAL_INTOXICATION_THRESHOLD { 2.0 } else { 1.0 }),
+            tick_col,
         );
     }
 }
@@ -749,6 +1029,7 @@ fn draw_intox_gauge(
 #[allow(clippy::too_many_arguments)]
 fn draw_shot_glass(
     vp: Viewport,
+    fonts: &UiFonts,
     idx: usize,
     glass: &ShotGlass,
     x: f32,
@@ -769,92 +1050,198 @@ fn draw_shot_glass(
         BRASS_DIM
     };
 
-    // Subtle coaster base
+    // Heavy glass base & coaster
     draw_rectangle(
-        vp.sx(x + 6.0),
-        vp.sy(y + h - 10.0),
-        vp.s(w - 12.0),
-        vp.s(8.0),
-        Color::new(0.11, 0.06, 0.06, 0.9),
+        vp.sx(x + 12.0),
+        vp.sy(y + h - 18.0),
+        vp.s(w - 24.0),
+        vp.s(12.0),
+        Color::new(0.24, 0.20, 0.26, 0.75),
+    );
+    draw_rectangle_lines(
+        vp.sx(x + 12.0),
+        vp.sy(y + h - 18.0),
+        vp.s(w - 24.0),
+        vp.s(12.0),
+        vp.s(1.5),
+        border,
     );
 
-    // Glass body
-    let glass_bg = if glass.consumed {
-        Color::new(0.12, 0.09, 0.11, 0.35)
+    // Tapered shot glass silhouette
+    let top_l = x + 6.0;
+    let top_r = x + w - 6.0;
+    let bot_l = x + 14.0;
+    let bot_r = x + w - 14.0;
+    let top_y = y + 18.0;
+    let bot_y = y + h - 18.0;
+
+    let glass_fill = if glass.consumed {
+        Color::new(0.11, 0.08, 0.11, 0.35)
     } else if hovered {
-        Color::new(0.24, 0.19, 0.24, 0.85)
+        Color::new(0.24, 0.19, 0.25, 0.88)
     } else {
-        Color::new(0.16, 0.12, 0.17, 0.80)
+        Color::new(0.15, 0.11, 0.17, 0.84)
     };
-    draw_panel(vp, x + 8.0, y + 12.0, w - 16.0, h - 22.0, glass_bg, border);
+    draw_triangle(
+        vec2(vp.sx(top_l), vp.sy(top_y)),
+        vec2(vp.sx(top_r), vp.sy(top_y)),
+        vec2(vp.sx(bot_r), vp.sy(bot_y)),
+        glass_fill,
+    );
+    draw_triangle(
+        vec2(vp.sx(top_l), vp.sy(top_y)),
+        vec2(vp.sx(bot_r), vp.sy(bot_y)),
+        vec2(vp.sx(bot_l), vp.sy(bot_y)),
+        glass_fill,
+    );
 
     if !glass.consumed {
-        // Liquid fill
+        let wave = (time * 3.4 + idx as f32).sin() * 2.5;
+        let liq_top_y = y + 48.0 + wave;
         let liq_col = if glass.revealed_to_player {
             drink_color(glass.drink)
         } else {
-            let pulse = (time * 3.0 + idx as f32).sin() * 0.05;
-            Color::new(0.45 + pulse, 0.28, 0.42, 0.86)
+            let pulse = (time * 2.8 + idx as f32).sin() * 0.05;
+            Color::new(0.42 + pulse, 0.26, 0.44, 0.88)
         };
-        draw_rectangle(
-            vp.sx(x + 12.0),
-            vp.sy(y + 44.0),
-            vp.s(w - 24.0),
-            vp.s(h - 58.0),
+        draw_triangle(
+            vec2(vp.sx(top_l + 4.0), vp.sy(liq_top_y)),
+            vec2(vp.sx(top_r - 4.0), vp.sy(liq_top_y)),
+            vec2(vp.sx(bot_r - 3.0), vp.sy(bot_y - 3.0)),
+            liq_col,
+        );
+        draw_triangle(
+            vec2(vp.sx(top_l + 4.0), vp.sy(liq_top_y)),
+            vec2(vp.sx(bot_r - 3.0), vp.sy(bot_y - 3.0)),
+            vec2(vp.sx(bot_l + 3.0), vp.sy(bot_y - 3.0)),
             liq_col,
         );
 
-        // Glass rim highlight
-        draw_line(
-            vp.sx(x + 12.0),
-            vp.sy(y + 16.0),
-            vp.sx(x + w - 12.0),
-            vp.sy(y + 16.0),
-            vp.s(2.0),
-            Color::new(0.95, 0.92, 0.90, 0.45),
-        );
+        // Rising shimmer bubbles for high-volatility pours
+        if glass.revealed_to_player
+            && matches!(
+                glass.drink,
+                DrinkKind::BrimstoneAbsinthe | DrinkKind::Spiritum
+            )
+        {
+            for b in 0..3 {
+                let phase = (time * 1.4 + b as f32 * 0.33 + idx as f32 * 0.2) % 1.0;
+                let bx = x + 32.0 + b as f32 * 13.0;
+                let by = (bot_y - 8.0) - phase * (bot_y - liq_top_y - 12.0);
+                draw_circle(
+                    vp.sx(bx),
+                    vp.sy(by),
+                    vp.s(2.4),
+                    Color::new(1.0, 0.96, 1.0, 0.65 * (1.0 - phase)),
+                );
+            }
+        }
 
         if glass.revealed_to_player {
             let tag = match glass.drink {
-                DrinkKind::GhostWater => "WATER\n+0/+1c",
-                DrinkKind::MirageTonic => "TONIC\n-1",
-                DrinkKind::AmberBitter => "BITTER\n+1",
-                DrinkKind::CinderRye => "RYE\n+2",
-                DrinkKind::BrimstoneAbsinthe => "ABSIN\n+3",
-                DrinkKind::Spiritum => "SPIRIT\n+5",
+                DrinkKind::GhostWater => "WATER +0",
+                DrinkKind::MirageTonic => "TONIC -1",
+                DrinkKind::AmberBitter => "BITTER +1",
+                DrinkKind::CinderRye => "RYE +2",
+                DrinkKind::BrimstoneAbsinthe => "ABSIN +3",
+                DrinkKind::Spiritum => "SPIRIT +5",
             };
-            for (li, part) in tag.split('\n').enumerate() {
-                draw_vtext_centered(
-                    vp,
-                    part,
-                    x,
-                    y + 72.0 + li as f32 * 18.0,
-                    w,
-                    15.0,
-                    CREAM_TEXT,
-                );
-            }
+            draw_pill(
+                vp,
+                &fonts.bold,
+                x + 6.0,
+                y + 68.0,
+                w - 12.0,
+                24.0,
+                tag,
+                PANEL_DARK,
+                liq_col,
+                CREAM_TEXT,
+                12.5,
+            );
         } else {
-            draw_vtext_centered(vp, "?", x, y + 84.0, w, 34.0, CREAM_TEXT);
+            draw_vtext_centered(
+                vp,
+                &fonts.display,
+                "?",
+                x,
+                y + 92.0,
+                w,
+                34.0,
+                CREAM_TEXT,
+            );
         }
 
-        // Status badges above glass
         if is_trapped {
-            draw_vtext_centered(vp, "TRAPPED", x, y + 6.0, w, 14.0, FROST_CYAN);
+            draw_pill(
+                vp,
+                &fonts.bold,
+                x + 8.0,
+                y - 4.0,
+                w - 16.0,
+                20.0,
+                "TRAPPED",
+                PANEL_DARK,
+                FROST_CYAN,
+                FROST_CYAN,
+                12.0,
+            );
         } else if glass.diluted {
-            draw_vtext_centered(vp, "DILUTED", x, y + 6.0, w, 14.0, EMERALD);
+            draw_pill(
+                vp,
+                &fonts.bold,
+                x + 8.0,
+                y - 4.0,
+                w - 16.0,
+                20.0,
+                "DILUTED",
+                PANEL_DARK,
+                EMERALD,
+                EMERALD,
+                12.0,
+            );
         }
     } else {
-        draw_vtext_centered(vp, "EMPTY", x, y + 68.0, w, 15.0, MUTED_TEXT);
+        draw_vtext_centered(vp, &fonts.bold, "EMPTY", x, y + 82.0, w, 15.0, MUTED_TEXT);
     }
 
-    draw_vtext_centered(
+    // Glass outline & rim highlight
+    draw_line(
+        vp.sx(top_l),
+        vp.sy(top_y),
+        vp.sx(top_r),
+        vp.sy(top_y),
+        vp.s(2.4),
+        border,
+    );
+    draw_line(
+        vp.sx(top_l),
+        vp.sy(top_y),
+        vp.sx(bot_l),
+        vp.sy(bot_y),
+        vp.s(2.0),
+        border,
+    );
+    draw_line(
+        vp.sx(top_r),
+        vp.sy(top_y),
+        vp.sx(bot_r),
+        vp.sy(bot_y),
+        vp.s(2.0),
+        border,
+    );
+
+    draw_pill(
         vp,
+        &fonts.bold,
+        x + 26.0,
+        y + h + 2.0,
+        40.0,
+        20.0,
         &format!("#{}", idx + 1),
-        x,
-        y + h + 12.0,
-        w,
-        15.0,
+        PANEL_DARK,
+        if glass.consumed { BRASS_DIM } else { border },
         if glass.consumed { MUTED_TEXT } else { BRASS },
+        13.0,
     );
 }
