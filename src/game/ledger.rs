@@ -4,16 +4,22 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::game::types::EndingKind;
+use crate::game::types::{EndingKind, RelicKind};
 
 const LEDGER_PATH: &str = "endings_ledger.json";
 
-/// Persistent local record of unlocked endings and match statistics.
+/// Persistent local record of unlocked endings, win streaks, Endless progress, and relics.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct EndingsLedger {
     pub unlocked: HashSet<EndingKind>,
     pub games_played: u32,
     pub wins: u32,
+    pub best_endless_stage: u32,
+    pub current_win_streak: u32,
+    pub best_win_streak: u32,
+    pub claudius_wins: u32,
+    pub relics_used: HashSet<RelicKind>,
 }
 
 impl EndingsLedger {
@@ -31,14 +37,32 @@ impl EndingsLedger {
     }
 
     /// Records a completed match and returns `true` if `ending` was newly unlocked.
-    pub fn record_ending(&mut self, ending: EndingKind) -> bool {
+    pub fn record_ending(&mut self, ending: EndingKind, relic: Option<RelicKind>) -> bool {
         self.games_played = self.games_played.saturating_add(1);
+        if let Some(r) = relic {
+            self.relics_used.insert(r);
+        }
         if ending.is_victory() {
             self.wins = self.wins.saturating_add(1);
+            self.current_win_streak = self.current_win_streak.saturating_add(1);
+            self.best_win_streak = self.best_win_streak.max(self.current_win_streak);
+            if ending == EndingKind::ClaudiusProtocol {
+                self.claudius_wins = self.claudius_wins.saturating_add(1);
+            }
+        } else {
+            self.current_win_streak = 0;
         }
         let is_new = self.unlocked.insert(ending);
         let _ = self.save();
         is_new
+    }
+
+    /// Updates best Endless Tab stage cleared.
+    pub fn record_endless_stage(&mut self, stage: u32) {
+        if stage > self.best_endless_stage {
+            self.best_endless_stage = stage;
+            let _ = self.save();
+        }
     }
 
     /// Saves the ledger to `endings_ledger.json`, silently ignoring filesystem errors.
@@ -52,7 +76,7 @@ impl EndingsLedger {
         fs::write(path, json)
     }
 
-    /// Number of unlocked endings out of 7.
+    /// Number of unlocked endings out of 8.
     pub fn unlocked_count(&self) -> usize {
         self.unlocked.len()
     }

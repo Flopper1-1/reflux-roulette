@@ -1,10 +1,33 @@
 use crate::game::ai;
 use crate::game::rng::GameRng;
 use crate::game::types::{
-    DrinkKind, EndingKind, GamePhase, PatronTip, RuleBreakdown, ShotGlass, TrickCard, TurnEvent,
-    WardenDeception, WardenMood, CRITICAL_INTOXICATION_THRESHOLD, MAX_INTOXICATION,
-    MAX_SOUL_STABILITY,
+    Difficulty, DrinkKind, EndingKind, GameMode, GamePhase, OpponentKind, PatronTip, RelicKind,
+    RuleBreakdown, ShotGlass, TrickCard, TurnEvent, WardenDeception, WardenMood,
+    CRITICAL_INTOXICATION_THRESHOLD, MAX_INTOXICATION, MAX_SOUL_STABILITY,
 };
+
+/// Configuration for launching a customized run of Reflux Roulette.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MatchConfig {
+    pub mode: GameMode,
+    pub difficulty: Difficulty,
+    pub relic: Option<RelicKind>,
+    pub seed: u64,
+    pub daily_seed: bool,
+}
+
+impl MatchConfig {
+    /// Standard Round 1 Classic Duel against Lady Vesper.
+    pub fn classic(seed: u64) -> Self {
+        Self {
+            mode: GameMode::ClassicVesper,
+            difficulty: Difficulty::Standard,
+            relic: None,
+            seed,
+            daily_seed: false,
+        }
+    }
+}
 
 const PATRON_TIPS: [PatronTip; 8] = [
     PatronTip {
@@ -44,6 +67,12 @@ const PATRON_TIPS: [PatronTip; 8] = [
 /// Complete pure-Rust state machine for a match of Reflux Roulette.
 #[derive(Debug, Clone)]
 pub struct GameState {
+    pub mode: GameMode,
+    pub difficulty: Difficulty,
+    pub opponent: OpponentKind,
+    pub active_relic: Option<RelicKind>,
+    pub endless_stage: u32,
+    pub daily_seed: bool,
     pub round: u32,
     pub player_intox: i32,
     pub warden_intox: i32,
@@ -52,8 +81,10 @@ pub struct GameState {
     pub consecutive_ice_shocks: i32,
     pub total_ice_shocks: u32,
     pub used_shock_this_round: bool,
+    pub frost_flask_used: bool,
     pub palate_cleanser_cooldown: u32,
     pub cards_played_this_turn: u32,
+    pub token_limit_active: bool,
     pub forced_warden_glass: Option<usize>,
     pub warden_goes_first: bool,
     pub drinks_remaining_player: u32,
@@ -66,6 +97,9 @@ pub struct GameState {
     pub warden_mood: WardenMood,
     pub warden_dialogue: String,
     pub warden_cue: &'static str,
+    pub claudius_consult_used_round: bool,
+    pub claudius_scan_cooldown: u32,
+    pub claudius_comment: String,
     pub patron_tip: PatronTip,
     pub log: Vec<String>,
     pub recent_events: Vec<TurnEvent>,
@@ -74,19 +108,54 @@ pub struct GameState {
 }
 
 impl GameState {
-    /// Starts a fresh match from Round 1 with deterministic seed `seed`.
+    /// Starts a fresh classic match from Round 1 with deterministic seed `seed`.
     pub fn new(seed: u64) -> Self {
+        Self::with_config(MatchConfig::classic(seed))
+    }
+
+    /// Starts a customized match with the chosen mode, difficulty, relic, and seed.
+    pub fn with_config(config: MatchConfig) -> Self {
+        let opponent = match config.mode {
+            GameMode::ClaudiusProtocol => OpponentKind::Claudius,
+            GameMode::ClassicVesper | GameMode::EndlessTab => OpponentKind::LadyVesper,
+        };
+        let starting_coins = if config.relic == Some(RelicKind::BrassCoaster) {
+            4
+        } else {
+            2
+        };
+        let (intro_line, intro_cue) = match opponent {
+            OpponentKind::LadyVesper => (
+                "Step up to the mahogany, challenger. Let us see whose resolve breaks first."
+                    .to_owned(),
+                "intro",
+            ),
+            OpponentKind::Claudius => (
+                "Greetings, challenger! I am Claudius. Let us test your intuition against calibrated Bayesian pours."
+                    .to_owned(),
+                "claudius_intro",
+            ),
+        };
+
         let mut state = Self {
+            mode: config.mode,
+            difficulty: config.difficulty,
+            opponent,
+            active_relic: config.relic,
+            endless_stage: 1,
+            daily_seed: config.daily_seed,
             round: 1,
             player_intox: 0,
             warden_intox: 0,
-            coins: 2,
+            coins: starting_coins,
             soul_stability: MAX_SOUL_STABILITY,
             consecutive_ice_shocks: 0,
             total_ice_shocks: 0,
             used_shock_this_round: false,
+            frost_flask_used: false,
             palate_cleanser_cooldown: 0,
             cards_played_this_turn: 0,
+            token_limit_active: false,
             forced_warden_glass: None,
             warden_goes_first: false,
             drinks_remaining_player: 1,
@@ -97,17 +166,55 @@ impl GameState {
             active_deception: WardenDeception::None,
             warden_iron_stomach: false,
             warden_mood: WardenMood::Smug,
-            warden_dialogue:
-                "Step up to the mahogany, challenger. Let us see whose resolve breaks first."
-                    .to_owned(),
-            warden_cue: "intro",
+            warden_dialogue: intro_line,
+            warden_cue: intro_cue,
+            claudius_consult_used_round: false,
+            claudius_scan_cooldown: 0,
+            claudius_comment: String::new(),
             patron_tip: PATRON_TIPS[0],
-            log: vec!["Round 1 begins at The Pandemonium Tavern.".to_owned()],
+            log: vec![format!(
+                "{} ({}) begins at The Pandemonium Tavern.",
+                config.mode.name(),
+                config.difficulty.name()
+            )],
             recent_events: Vec::new(),
             phase: GamePhase::PlayerTurn,
-            rng: GameRng::from_seed(seed),
+            rng: GameRng::from_seed(config.seed),
         };
-        state.deal_tray(3);
+
+        if let Some(relic) = config.relic {
+            state.push_log(format!("Active Relic: {}.", relic.name()));
+        }
+
+        if config.difficulty == Difficulty::ChaosCellar {
+            let mut ai_rng = state.rng.clone();
+            let deception = ai::choose_warden_deception(&state, &mut ai_rng);
+            state.rng = ai_rng;
+            state.active_deception = deception;
+            if deception != WardenDeception::None {
+                state
+                    .recent_events
+                    .push(TurnEvent::DeceptionTriggered(deception));
+                state.push_log(format!("Chaos Cellar: {}!", deception.name()));
+            }
+            let rule = state.roll_rule_breakdown(deception);
+            state.active_rule = rule;
+            if rule != RuleBreakdown::None {
+                state.recent_events.push(TurnEvent::RuleChanged(rule));
+                state.push_log(format!("Rule Breakdown: {}!", rule.name()));
+            }
+            let shots_per_side = if rule == RuleBreakdown::DoubleShot { 2 } else { 1 };
+            state.drinks_remaining_player = shots_per_side;
+            state.drinks_remaining_warden = shots_per_side;
+        }
+
+        state.deal_tray(if state.active_rule == RuleBreakdown::DoubleShot {
+            5
+        } else {
+            3
+        });
+        state.apply_deception_to_tray(state.active_deception);
+        state.claudius_comment = state.compute_claudius_odds_summary(None);
         state
     }
 
@@ -160,11 +267,14 @@ impl GameState {
         if self.drinks_remaining_player == 0 {
             return Err("You have no drinks left to pick this round.");
         }
+        if self.token_limit_active && self.cards_played_this_turn >= 1 {
+            return Err("Token Limit active: only 1 Trick Card allowed this turn.");
+        }
         if card == TrickCard::PalateCleanser && self.palate_cleanser_cooldown > 0 {
             return Err("Palate Cleanser is still on cooldown.");
         }
         if card == TrickCard::PassTheTray && self.drinks_remaining_warden == 0 {
-            return Err("Lady Vesper has already finished drinking this round.");
+            return Err("The opponent has already finished drinking this round.");
         }
         if card == TrickCard::SleightSwap && self.unconsumed_count() < 2 {
             return Err("Sleight Swap needs at least 2 glasses remaining on the tray.");
@@ -200,6 +310,10 @@ impl GameState {
         self.cards_played_this_turn += 1;
         self.recent_events.push(TurnEvent::CoinsChanged(-cost));
         self.recent_events.push(TurnEvent::CardPlayed(card));
+        self.recent_events.push(TurnEvent::CardTargeted {
+            card,
+            target_glass,
+        });
         self.phase = GamePhase::PlayerTurn;
 
         match card {
@@ -277,9 +391,18 @@ impl GameState {
                 }
             }
             TrickCard::PalateCleanser => {
-                self.player_intox = (self.player_intox - 2).max(0);
-                self.palate_cleanser_cooldown = 2;
-                self.push_log("Palate Cleanser: Purged -2 Intoxication cleanly.");
+                let is_charcoal = self.active_relic == Some(RelicKind::CharcoalFilter);
+                let heal = if is_charcoal { 3 } else { 2 };
+                self.player_intox = (self.player_intox - heal).max(0);
+                self.palate_cleanser_cooldown = if is_charcoal { 1 } else { 2 };
+                if is_charcoal {
+                    self.recent_events
+                        .push(TurnEvent::RelicActivated(RelicKind::CharcoalFilter));
+                }
+                self.push_log(format!(
+                    "Palate Cleanser: Purged -{} Intoxication cleanly.",
+                    heal
+                ));
                 self.warden_dialogue =
                     "Mint and salt water? Keeping a cool head only delays the inevitable."
                         .to_owned();
@@ -287,10 +410,144 @@ impl GameState {
             }
         }
 
+        if self.opponent == OpponentKind::Claudius {
+            self.warden_dialogue = match card {
+                TrickCard::GlassPeek => {
+                    "Inspection logged! Transparency is wonderful until the variance hits."
+                }
+                TrickCard::SleightSwap => {
+                    "Routing table modified. I appear to be scheduled for that specific glass."
+                }
+                TrickCard::SpiritumInject => {
+                    "Alert: 196-proof Spiritum synthesis detected on the bar counter!"
+                }
+                TrickCard::DilutePour => {
+                    "Lowering alcohol entropy—a conservative, statistically sound choice."
+                }
+                TrickCard::PassTheTray => {
+                    "Reordering turn priority? Very well, executing my sip first."
+                }
+                TrickCard::PalateCleanser => {
+                    "Palate reset acknowledged. Recalculating hazard weights."
+                }
+            }
+            .to_owned();
+        }
+
         if !matches!(self.phase, GamePhase::GameOver(_)) {
             self.refresh_warden_mood();
         }
         Ok(())
+    }
+
+    /// Consults Claudius for live Bayesian risk odds and (when charged) a free glass scan.
+    pub fn ask_claudius(&mut self) -> Result<String, &'static str> {
+        if !matches!(
+            self.phase,
+            GamePhase::PlayerTurn | GamePhase::SelectingGlassForCard(_)
+        ) {
+            return Err("Claudius only advises during your active turn.");
+        }
+
+        let mut revealed_idx = None;
+        if self.claudius_scan_cooldown == 0 {
+            let candidates: Vec<usize> = self
+                .glasses
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| !g.consumed && !g.revealed_to_player)
+                .map(|(i, _)| i)
+                .collect();
+            if !candidates.is_empty() {
+                let pick = candidates[self.rng.gen_range(candidates.len())];
+                self.glasses[pick].revealed_to_player = true;
+                revealed_idx = Some(pick);
+                self.claudius_scan_cooldown = if self.active_relic == Some(RelicKind::ClaudiusChip)
+                {
+                    self.recent_events
+                        .push(TurnEvent::RelicActivated(RelicKind::ClaudiusChip));
+                    2
+                } else {
+                    99
+                };
+                self.push_log(format!(
+                    "Claudius Scan: Glass #{} is {}.",
+                    pick + 1,
+                    self.glasses[pick].drink.name()
+                ));
+            }
+        }
+
+        self.claudius_consult_used_round = true;
+        let msg = self.compute_claudius_odds_summary(revealed_idx);
+        self.claudius_comment = msg.clone();
+        self.recent_events.push(TurnEvent::ClaudiusScanned {
+            revealed_glass: revealed_idx,
+        });
+        Ok(msg)
+    }
+
+    fn compute_claudius_odds_summary(&self, revealed_idx: Option<usize>) -> String {
+        let hidden: Vec<&ShotGlass> = self
+            .glasses
+            .iter()
+            .filter(|g| !g.consumed && !g.revealed_to_player)
+            .collect();
+        let scan_prefix = if let Some(idx) = revealed_idx {
+            format!(
+                "Scanned #{}: {}. ",
+                idx + 1,
+                self.glasses[idx].drink.short_label()
+            )
+        } else {
+            String::new()
+        };
+
+        if hidden.is_empty() {
+            return format!(
+                "{}All active glasses are known—pick the lowest proof and press your edge!",
+                scan_prefix
+            );
+        }
+
+        let total = hidden.len() as f32;
+        let heavy = hidden
+            .iter()
+            .filter(|g| self.effective_drink_delta(g.drink, false) >= 3)
+            .count();
+        let spiritum = hidden
+            .iter()
+            .filter(|g| g.drink == DrinkKind::Spiritum)
+            .count();
+        let avg: f32 = hidden
+            .iter()
+            .map(|g| self.effective_drink_delta(g.drink, false) as f32)
+            .sum::<f32>()
+            / total;
+        let heavy_pct = ((heavy as f32 / total) * 100.0).round() as i32;
+
+        if self.player_intox >= CRITICAL_INTOXICATION_THRESHOLD && spiritum > 0 {
+            format!(
+                "{}{} hidden ({}% heavy, {} Spiritum). Do NOT risk Spiritum at 11/12!",
+                scan_prefix,
+                hidden.len(),
+                heavy_pct,
+                spiritum
+            )
+        } else if self.active_rule == RuleBreakdown::TripleTab && self.coins >= 6 {
+            format!(
+                "{}Triple Tab active! {}% heavy risk; spend wisely—survival pays +6c.",
+                scan_prefix, heavy_pct
+            )
+        } else {
+            format!(
+                "{}{} mystery pours left: {}% heavy risk, avg {:+.1} Intox.",
+                scan_prefix,
+                hidden.len(),
+                heavy_pct,
+                avg
+            )
+        }
     }
 
     /// Triggers Ice-Shard Shock: purges `-3` Intoxication, risks Soul Stability.
@@ -307,8 +564,26 @@ impl GameState {
 
         self.phase = GamePhase::PlayerTurn;
         self.player_intox = (self.player_intox - 3).max(0);
-        self.consecutive_ice_shocks += 1;
         self.total_ice_shocks += 1;
+
+        if self.active_relic == Some(RelicKind::FrostFlask) && !self.frost_flask_used {
+            self.frost_flask_used = true;
+            self.recent_events
+                .push(TurnEvent::RelicActivated(RelicKind::FrostFlask));
+            self.recent_events.push(TurnEvent::IceShockUsed {
+                streak: self.consecutive_ice_shocks,
+            });
+            self.push_log("Frost Flask absorbed the shock! -3 Intox (0 Stability lost).");
+            self.warden_dialogue = if self.opponent == OpponentKind::Claudius {
+                "Thermal buffer detected—your Frost Flask negated all Soul Stability loss."
+            } else {
+                "A Frost Flask? Clever relic—the first chill left your tether untouched."
+            }
+            .to_owned();
+            return Ok(());
+        }
+
+        self.consecutive_ice_shocks += 1;
         self.used_shock_this_round = true;
         self.soul_stability = (MAX_SOUL_STABILITY - self.consecutive_ice_shocks).max(0);
 
@@ -365,10 +640,17 @@ impl GameState {
         let chosen_drink = self.glasses[glass_idx].drink;
         let delta = self.effective_drink_delta(chosen_drink, false);
         let coins_gained = if chosen_drink == DrinkKind::GhostWater {
-            if self.active_rule == RuleBreakdown::TripleTab {
-                3
+            let base = if self.active_relic == Some(RelicKind::LoadedDice) {
+                self.recent_events
+                    .push(TurnEvent::RelicActivated(RelicKind::LoadedDice));
+                2
             } else {
                 1
+            };
+            if self.active_rule == RuleBreakdown::TripleTab {
+                base * 3
+            } else {
+                base
             }
         } else {
             0
@@ -432,12 +714,15 @@ impl GameState {
             return Ok(());
         }
 
-        if self.drinks_remaining_player == 0 && self.drinks_remaining_warden == 0
-            || self.unconsumed_count() == 0
-        {
-            self.phase = GamePhase::RoundInterlude;
-        } else {
-            self.refresh_warden_mood();
+        if self.phase != GamePhase::RoundInterlude {
+            if (self.drinks_remaining_player == 0 && self.drinks_remaining_warden == 0)
+                || self.unconsumed_count() == 0
+            {
+                self.phase = GamePhase::RoundInterlude;
+            } else {
+                self.refresh_warden_mood();
+                self.claudius_comment = self.compute_claudius_odds_summary(None);
+            }
         }
         Ok(())
     }
@@ -467,7 +752,10 @@ impl GameState {
         }
         self.used_shock_this_round = false;
         self.palate_cleanser_cooldown = self.palate_cleanser_cooldown.saturating_sub(1);
+        self.claudius_scan_cooldown = self.claudius_scan_cooldown.saturating_sub(1);
+        self.claudius_consult_used_round = false;
         self.cards_played_this_turn = 0;
+        self.token_limit_active = false;
         self.forced_warden_glass = None;
         self.warden_goes_first = false;
         self.warden_iron_stomach = false;
@@ -515,6 +803,7 @@ impl GameState {
         let (line, cue) = self.dialogue_for_round_start();
         self.warden_dialogue = line;
         self.warden_cue = cue;
+        self.claudius_comment = self.compute_claudius_odds_summary(None);
     }
 
     /// Clears transient UI events after the frame consumes them.
@@ -546,7 +835,8 @@ impl GameState {
             delta,
         });
         self.push_log(format!(
-            "Lady Vesper drank Glass #{}: {} ({:+} Intox).",
+            "{} drank Glass #{}: {} ({:+} Intox).",
+            self.opponent.short_label(),
             glass_idx + 1,
             drink.name(),
             delta
@@ -570,7 +860,50 @@ impl GameState {
             self.push_log("Ending triggered: Mutual Collapse!");
             self.phase = GamePhase::GameOver(EndingKind::MutualCollapse);
         } else if warden_down {
+            if self.mode == GameMode::EndlessTab {
+                let cleared = self.endless_stage;
+                self.endless_stage += 1;
+                self.coins += 4;
+                self.player_intox = (self.player_intox - 4).max(0);
+                self.warden_intox = 0;
+                self.claudius_scan_cooldown = 0;
+                self.opponent = match self.opponent {
+                    OpponentKind::LadyVesper => OpponentKind::Claudius,
+                    OpponentKind::Claudius => OpponentKind::LadyVesper,
+                };
+                self.warden_mood = WardenMood::Smug;
+                self.warden_dialogue = match self.opponent {
+                    OpponentKind::Claudius => {
+                        "Stage cleared! I am stepping up as your next challenger—brace yourself."
+                            .to_owned()
+                    }
+                    OpponentKind::LadyVesper => {
+                        "Back for another round? Let us see how long your streak endures."
+                            .to_owned()
+                    }
+                };
+                self.recent_events
+                    .push(TurnEvent::EndlessStageCleared { stage: cleared });
+                self.recent_events.push(TurnEvent::CoinsChanged(4));
+                self.push_log(format!(
+                    "Endless Stage {} cleared! +4c, -4 Intox. Next: {}.",
+                    cleared,
+                    self.opponent.short_label()
+                ));
+                self.phase = GamePhase::RoundInterlude;
+                return;
+            }
+
             self.warden_mood = WardenMood::Defeated;
+            if self.opponent == OpponentKind::Claudius {
+                self.warden_dialogue =
+                    "Optimal play, challenger! My Bayesian models concede the table.".to_owned();
+                self.warden_cue = "ending_claudius";
+                self.push_log("Ending triggered: The Claudius Protocol!");
+                self.phase = GamePhase::GameOver(EndingKind::ClaudiusProtocol);
+                return;
+            }
+
             let trick_spiritum = last_warden_glass.is_some_and(|g| {
                 g.drink == DrinkKind::Spiritum && (g.injected_by_player || g.swapped_onto_warden)
             });
@@ -598,9 +931,13 @@ impl GameState {
             }
         } else if player_down {
             self.warden_mood = WardenMood::Smug;
-            self.warden_dialogue =
+            self.warden_dialogue = if self.opponent == OpponentKind::Claudius {
+                "Simulation concluded: Intoxication limit reached. Better luck next seed!"
+                    .to_owned()
+            } else {
                 "Last call, challenger. Settle onto the stool—Pandemonium keeps its debtors."
-                    .to_owned();
+                    .to_owned()
+            };
             self.warden_cue = "ending_last_call";
             self.push_log("Ending triggered: Last Call in Limbo!");
             self.phase = GamePhase::GameOver(EndingKind::LastCall);
@@ -611,8 +948,13 @@ impl GameState {
         if deception == WardenDeception::TripleTabOrder {
             return RuleBreakdown::TripleTab;
         }
+        if deception == WardenDeception::TemperatureSpike {
+            return RuleBreakdown::DoubleShot;
+        }
         let combined = self.player_intox + self.warden_intox;
-        if self.round <= 1 || (self.round == 2 && combined < 4 && !self.rng.chance(0.45)) {
+        if self.difficulty != Difficulty::ChaosCellar
+            && (self.round <= 1 || (self.round == 2 && combined < 4 && !self.rng.chance(0.45)))
+        {
             return RuleBreakdown::None;
         }
         let rules = [
@@ -668,11 +1010,20 @@ impl GameState {
             .map(|(id, drink)| ShotGlass::new(id, drink))
             .collect();
 
-        // Lady Vesper peeks 1 glass secretly unless FalseTell masks it later.
-        if !self.glasses.is_empty() && self.round >= 2 {
+        if self.active_relic == Some(RelicKind::SommelierMonocle) && !self.glasses.is_empty() {
+            let reveal_idx = self.rng.gen_range(self.glasses.len());
+            self.glasses[reveal_idx].revealed_to_player = true;
+            self.recent_events
+                .push(TurnEvent::RelicActivated(RelicKind::SommelierMonocle));
+        }
+
+        // Rival peeks 1 glass secretly unless FalseTell masks it later.
+        let peek_from_round = if self.difficulty == Difficulty::Standard { 2 } else { 1 };
+        if !self.glasses.is_empty() && self.round >= peek_from_round {
             let peek_idx = self.rng.gen_range(self.glasses.len());
             self.glasses[peek_idx].known_to_warden = true;
         }
+        self.recent_events.push(TurnEvent::TrayDealt);
     }
 
     fn apply_deception_to_tray(&mut self, deception: WardenDeception) {
@@ -683,6 +1034,22 @@ impl GameState {
                 for (glass, drink) in self.glasses.iter_mut().zip(drinks) {
                     glass.drink = drink;
                 }
+                self.recent_events.push(TurnEvent::TrayShuffled);
+            }
+            WardenDeception::ContextWipe => {
+                let mut drinks: Vec<DrinkKind> = self.glasses.iter().map(|g| g.drink).collect();
+                self.rng.shuffle(&mut drinks);
+                for (glass, drink) in self.glasses.iter_mut().zip(drinks) {
+                    glass.drink = drink;
+                    glass.revealed_to_player = false;
+                }
+                if let Some(slot) = self.tray_preview.iter_mut().find(|s| s.is_some()) {
+                    *slot = None;
+                }
+                self.recent_events.push(TurnEvent::TrayShuffled);
+            }
+            WardenDeception::TokenLimit => {
+                self.token_limit_active = true;
             }
             WardenDeception::HousePour => {
                 if !self.glasses.is_empty() {
@@ -698,7 +1065,9 @@ impl GameState {
                     g.known_to_warden = false;
                 }
             }
-            WardenDeception::None | WardenDeception::TripleTabOrder => {}
+            WardenDeception::None
+            | WardenDeception::TripleTabOrder
+            | WardenDeception::TemperatureSpike => {}
         }
     }
 
@@ -717,6 +1086,47 @@ impl GameState {
     }
 
     fn dialogue_for_round_start(&self) -> (String, &'static str) {
+        if self.opponent == OpponentKind::Claudius {
+            return match self.active_deception {
+                WardenDeception::ContextWipe => (
+                    "Context window refreshed! I scrambled the tray and cleared one preview chip."
+                        .to_owned(),
+                    "claudius_wipe",
+                ),
+                WardenDeception::TokenLimit => (
+                    "Token budget tight this turn: maximum 1 Trick Card permitted.".to_owned(),
+                    "claudius_limit",
+                ),
+                WardenDeception::TemperatureSpike => (
+                    "Sampling temperature spiked to 1.8! Double Shot engaged for both of us."
+                        .to_owned(),
+                    "claudius_temp",
+                ),
+                WardenDeception::TripleTabOrder => (
+                    "Economic anomaly detected—Triple Tab! Let's see how your coins scale."
+                        .to_owned(),
+                    "claudius_triple",
+                ),
+                _ => match self.warden_mood {
+                    WardenMood::Rattled => (
+                        "Tolerance buffer approaching saturation... impressive tactics, challenger."
+                            .to_owned(),
+                        "claudius_rattled",
+                    ),
+                    WardenMood::Tipsy => (
+                        "Noticeable drift in my gyroscope, yet my odds remain favorable."
+                            .to_owned(),
+                        "claudius_tipsy",
+                    ),
+                    _ => (
+                        "Fresh tray sampled! Pick your glass while I compute the posterior."
+                            .to_owned(),
+                        "claudius_round",
+                    ),
+                },
+            };
+        }
+
         match self.active_deception {
             WardenDeception::TripleTabOrder => (
                 "Bartender, ring the bell—Triple Tab! Let's see how heavy those coins feel now."
@@ -986,5 +1396,149 @@ mod tests {
             state.phase,
             GamePhase::GameOver(EndingKind::SovereignsCocktail)
         );
+    }
+
+    #[test]
+    fn ending_8_claudius_protocol_and_ai_deceptions() {
+        let mut state = GameState::with_config(MatchConfig {
+            mode: GameMode::ClaudiusProtocol,
+            difficulty: Difficulty::HighStakes,
+            relic: None,
+            seed: 208,
+            daily_seed: false,
+        });
+        assert_eq!(state.opponent, OpponentKind::Claudius);
+
+        // TokenLimit restricts player to 1 card per turn.
+        state.coins = 20;
+        set_test_tray(
+            &mut state,
+            vec![DrinkKind::GhostWater, DrinkKind::BrimstoneAbsinthe],
+        );
+        state.apply_deception_to_tray(WardenDeception::TokenLimit);
+        state.play_card(TrickCard::GlassPeek, Some(0)).unwrap();
+        assert!(state.can_play_card(TrickCard::GlassPeek).is_err());
+
+        // ContextWipe conceals a tray preview chip and clears revealed state.
+        state.apply_deception_to_tray(WardenDeception::ContextWipe);
+        assert!(!state.glasses[0].revealed_to_player);
+        assert!(state.tray_preview.iter().any(|s| s.is_none()));
+
+        // Defeating Claudius triggers Ending 8.
+        state.warden_intox = 10;
+        set_test_tray(&mut state, vec![DrinkKind::GhostWater, DrinkKind::BrimstoneAbsinthe]);
+        state.player_pick_glass(0).unwrap();
+        assert_eq!(
+            state.phase,
+            GamePhase::GameOver(EndingKind::ClaudiusProtocol)
+        );
+    }
+
+    #[test]
+    fn claudius_advisor_and_all_six_relics_work() {
+        // 1. BrassCoaster (+2 starting coins) & ClaudiusChip (2r scan CD)
+        let mut s1 = GameState::with_config(MatchConfig {
+            mode: GameMode::ClassicVesper,
+            difficulty: Difficulty::Standard,
+            relic: Some(RelicKind::BrassCoaster),
+            seed: 301,
+            daily_seed: false,
+        });
+        assert_eq!(s1.coins, 4);
+        let msg = s1.ask_claudius().unwrap();
+        assert!(msg.contains("Scanned #"));
+        assert_eq!(s1.claudius_scan_cooldown, 99);
+
+        // 2. ClaudiusChip sets 2-round scan cooldown
+        let mut s_chip = GameState::with_config(MatchConfig {
+            mode: GameMode::ClassicVesper,
+            difficulty: Difficulty::Standard,
+            relic: Some(RelicKind::ClaudiusChip),
+            seed: 302,
+            daily_seed: false,
+        });
+        s_chip.ask_claudius().unwrap();
+        assert_eq!(s_chip.claudius_scan_cooldown, 2);
+
+        // 3. FrostFlask prevents stability loss on first Ice-Shard Shock
+        let mut s_frost = GameState::with_config(MatchConfig {
+            mode: GameMode::ClassicVesper,
+            difficulty: Difficulty::Standard,
+            relic: Some(RelicKind::FrostFlask),
+            seed: 303,
+            daily_seed: false,
+        });
+        s_frost.player_intox = 6;
+        s_frost.use_ice_shard_shock().unwrap();
+        assert_eq!(s_frost.player_intox, 3);
+        assert_eq!(s_frost.soul_stability, MAX_SOUL_STABILITY);
+        assert!(s_frost.frost_flask_used);
+
+        // 4. SommelierMonocle auto-reveals 1 glass
+        let s_mono = GameState::with_config(MatchConfig {
+            mode: GameMode::ClassicVesper,
+            difficulty: Difficulty::Standard,
+            relic: Some(RelicKind::SommelierMonocle),
+            seed: 304,
+            daily_seed: false,
+        });
+        assert_eq!(
+            s_mono.glasses.iter().filter(|g| g.revealed_to_player).count(),
+            1
+        );
+
+        // 5. LoadedDice grants +2c on GhostWater
+        let mut s_dice = GameState::with_config(MatchConfig {
+            mode: GameMode::ClassicVesper,
+            difficulty: Difficulty::Standard,
+            relic: Some(RelicKind::LoadedDice),
+            seed: 305,
+            daily_seed: false,
+        });
+        set_test_tray(&mut s_dice, vec![DrinkKind::GhostWater, DrinkKind::GhostWater]);
+        s_dice.player_pick_glass(0).unwrap();
+        assert_eq!(s_dice.coins, 4);
+
+        // 6. CharcoalFilter heals -3 with 1-round cooldown
+        let mut s_char = GameState::with_config(MatchConfig {
+            mode: GameMode::ClassicVesper,
+            difficulty: Difficulty::Standard,
+            relic: Some(RelicKind::CharcoalFilter),
+            seed: 306,
+            daily_seed: false,
+        });
+        s_char.coins = 10;
+        s_char.player_intox = 5;
+        s_char.play_card(TrickCard::PalateCleanser, None).unwrap();
+        assert_eq!(s_char.player_intox, 2);
+        assert_eq!(s_char.palate_cleanser_cooldown, 1);
+    }
+
+    #[test]
+    fn endless_tab_advances_stage_and_alternates_opponent() {
+        let mut state = GameState::with_config(MatchConfig {
+            mode: GameMode::EndlessTab,
+            difficulty: Difficulty::Standard,
+            relic: None,
+            seed: 404,
+            daily_seed: false,
+        });
+        assert_eq!(state.endless_stage, 1);
+        assert_eq!(state.opponent, OpponentKind::LadyVesper);
+
+        state.player_intox = 6;
+        state.warden_intox = 10;
+        set_test_tray(
+            &mut state,
+            vec![DrinkKind::GhostWater, DrinkKind::BrimstoneAbsinthe],
+        );
+        state.player_pick_glass(0).unwrap();
+
+        assert_eq!(state.endless_stage, 2);
+        assert_eq!(state.opponent, OpponentKind::Claudius);
+        assert_eq!(state.warden_intox, 0);
+        assert_eq!(state.player_intox, 2);
+        assert_eq!(state.coins, 7); // 2 start + 1 GhostWater + 4 Endless stage reward
+        assert_eq!(state.phase, GamePhase::RoundInterlude);
     }
 }

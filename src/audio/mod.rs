@@ -185,6 +185,7 @@ impl AudioEngine {
         if let Some(sound) = self.sfx.get(&kind) {
             let volume = match kind {
                 SfxKind::UiHover | SfxKind::CardHover | SfxKind::GlassHover => 0.35,
+                SfxKind::ClaudiusBlip => 0.34,
                 SfxKind::EndingVictory | SfxKind::EndingDefeat => 0.72,
                 _ => 0.58,
             };

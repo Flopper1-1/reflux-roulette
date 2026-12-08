@@ -8,7 +8,10 @@ Set inside **The Pandemonium Tavern**, you sit across the mahogany counter from 
 
 ## Key Features
 
-- **MIDI Tavern Soundtrack & Layered SFX:** Includes a 16-bar `3/4` D harmonic minor dark-waltz (`assets/pandemonium_waltz.mid`) synthesized in pure Rust, 14 layered Foley/UI sound effects (glass clinks, pours, Spiritum ignition, coin clinks, ice-frost shatter, brass rule bells, card snaps, and victory/defeat chimes), plus dual-formant mood-matched dialogue voice synthesis.
+- **Claudius (Clockwork AI Bartender & Rival Boss):** Consult **Claudius** at any time (`[C]`) for live Bayesian risk odds and a free glass scan—or face him directly in **Claudius Protocol** mode with AI-themed deceptions (`Context Wipe`, `Token Limit`, `Temperature Spike`).
+- **60 FPS Animations & Game Juice:** Staggered glass deal animations, shuffle flourishes, Trick Card projectile beams, expanding shockwave rings, opponent recoil, dizzy stars, frost shard flashes, and center-screen Rule Breakdown banner slams.
+- **High Replayability (3 Modes, 6 Relics, 3 Difficulties & Daily Seed):** Draft 1 of 3 roguelite **Tavern Relics** (`Brass Coaster`, `Frost Flask`, `Sommelier Monocle`, `Loaded Dice`, `Charcoal Filter`, `Claudius Chip`), pick `Standard` / `High Stakes` / `Chaos Cellar`, toggle a deterministic **Daily Bar Seed**, or climb alternating opponents in **Endless Tab**.
+- **MIDI Tavern Soundtrack & 18 Layered SFX:** Includes a 16-bar `3/4` D harmonic minor dark-waltz (`assets/pandemonium_waltz.mid`) synthesized in pure Rust, 18 layered Foley/UI/animation sound effects, and voice synthesis for Claudius.
 - **Fish Audio (`fish.audio`) Voiced Dialogue:** All 23 Lady Vesper dialogue lines are generated via Fish Audio (`s3-pro-free`) and embedded directly into `reflux-roulette.exe` as metadata-stripped Ogg Vorbis clips (`assets/voices/*.ogg`). Includes `tools/generate_fish_voices.py` if you ever want to regenerate custom voice packs.
 - **High-Contrast Typography & Layout:** Uses embedded SIL OFL TrueType fonts (**Cinzel Decorative** & **Lato**), non-overlapping typewriter dialogue panels, color-coded Tray Chips, tapered crystal shot glasses with animated pours, and a visual Drink Legend.
 - **Shot-Glass Roulette:** Each round deals a tray of mystery shot glasses. The Tray Chips reveal what pours exist in the pool, leaving you to deduce, peek, dilute, or swap before choosing your glass.
@@ -21,13 +24,13 @@ Set inside **The Pandemonium Tavern**, you sit across the mahogany counter from 
   - **Taxed Tricks:** Playing a second or subsequent Trick Card in the same turn costs `+1` extra Skull Coin.
 - **6 Tactical Trick Cards:**
   1. **Glass Peek (`1c`)** — Reveal one mystery glass.
-  2. **Sleight Swap (`2c`)** — Secretly mark a glass so Lady Vesper is forced to drink it on her turn.
+  2. **Sleight Swap (`2c`)** — Secretly mark a glass so your opponent is forced to drink it on their turn.
   3. **Spiritum Inject (`3c`)** — Transmute a glass into 196-proof `Spiritum (+5)`.
   4. **Dilute Pour (`2c`)** — Halve a glass's proof.
-  5. **Pass the Tray (`2c`)** — Force Lady Vesper to drink first this round.
-  6. **Palate Cleanser (`3c`)** — Safely purge `-2` Intoxication (2-round cooldown).
+  5. **Pass the Tray (`2c`)** — Force your opponent to drink first this round.
+  6. **Palate Cleanser (`3c`)** — Safely purge `-2` Intoxication (`-3` with `Charcoal Filter`).
 - **Ice-Shard Shock & Soul Stability:** Snap yourself sober for `-3` Intoxication at no coin cost—but using it **3 consecutive rounds/turns** shatters Soul Stability (`0/3`) and ends the duel immediately. Skip one full round without shocking to restore Stability to `3/3`.
-- **7 Unlockable Endings & Persistent Ledger:** Track every discovered outcome in the **Endings Ledger** (`Dawn at the Door`, `Iron Constitution`, `High Roller's Triumph`, `Last Call in Limbo`, `Mutual Collapse`, `The Void Blackout`, and `Sovereign's Cocktail`).
+- **8 Unlockable Endings & Persistent Ledger:** Track all 8 outcomes (`Dawn at the Door`, `Iron Constitution`, `High Roller's Triumph`, `Last Call in Limbo`, `Mutual Collapse`, `The Void Blackout`, `Sovereign's Cocktail`, and `The Claudius Protocol`), win streaks, and Endless records.
 
 ---
 
@@ -38,6 +41,7 @@ Set inside **The Pandemonium Tavern**, you sit across the mahogany counter from 
 | **Left-Click** | Pick a shot glass, play a Trick Card, replay voice, or press UI buttons |
 | **`Q` / `W` / `E` / `R` / `T`** | Pick shot glass `#1` – `#5` |
 | **`1` – `6`** | Select Trick Card `1` through `6` |
+| **`C`** | Ask **Claudius** for live Bayesian odds & scan |
 | **`S`** | Trigger **Ice-Shard Shock** (`-3` Intoxication) |
 | **`M` / `V`** | Toggle Background Music / SFX & Voice |
 | **`Space` / `Enter`** | Deal next round during interlude |
@@ -104,11 +108,13 @@ reflux-roulette/
     │   ├── ledger.rs            # Persistent JSON Endings Ledger
     │   └── engine.rs            # Pure state machine + deterministic unit tests
     └── ui/
-        ├── mod.rs               # Screen routing, typewriter dialogue, particles, FX
+        ├── mod.rs               # Screen routing, animations, particles, FX
+        ├── anim.rs              # Glass spring anims, CardBeams, BannerSlam, rings
+        ├── claudius.rs          # Claudius Clockwork AI portrait & rival boss UI
         ├── theme.rs             # Embedded fonts, palette, viewport scaling, chaos FX
         ├── character.rs         # Lady Vesper portrait & typewriter dialogue box
         ├── table.rs             # Bar counter, scoreboard, glasses, Trick Card fan
-        └── screens.rs           # Title, How-to-Play, Endings Ledger, Ending screen
+        └── screens.rs           # Title, Run Setup, How-to-Play, Ledger, Ending screen
 ```
 
 ---

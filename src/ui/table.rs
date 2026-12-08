@@ -2,10 +2,14 @@ use macroquad::prelude::*;
 
 use crate::game::engine::GameState;
 use crate::game::types::{
-    DrinkKind, GamePhase, RuleBreakdown, ShotGlass, TrickCard, WardenDeception,
-    CRITICAL_INTOXICATION_THRESHOLD, MAX_INTOXICATION, MAX_SOUL_STABILITY,
+    DrinkKind, GameMode, GamePhase, OpponentKind, RuleBreakdown, ShotGlass, TrickCard,
+    WardenDeception, CRITICAL_INTOXICATION_THRESHOLD, MAX_INTOXICATION, MAX_SOUL_STABILITY,
+};
+use crate::ui::anim::{
+    draw_frost_overlay, BannerSlam, CardBeam, GlassAnim, ShockwaveRing,
 };
 use crate::ui::character::draw_lady_vesper;
+use crate::ui::claudius::{draw_claudius_companion, draw_claudius_rival, CLAUDIUS_TERRA};
 use crate::ui::theme::{
     draw_button, draw_panel, draw_pill, draw_vtext, draw_vtext_centered, draw_wrapped_vtext,
     drink_color, point_in_rect, ChaosEffect, UiFonts, Viewport, AMBER_CANDLE, BG_MAHOGANY,
@@ -56,6 +60,7 @@ pub enum TableAction {
     UseIceShock,
     NextRound,
     ReplayVoice,
+    AskClaudius,
     ToggleBgm,
     ToggleSfx,
     OpenRules,
@@ -210,6 +215,12 @@ pub fn draw_game_table(
     sfx_on: bool,
     time: f32,
     shake: f32,
+    frost_flash: f32,
+    opponent_recoil: f32,
+    glass_anims: &[GlassAnim],
+    beams: &[CardBeam],
+    rings: &[ShockwaveRing],
+    banner_slam: Option<&BannerSlam>,
     particles: &[Particle],
     popups: &[FloatingPopup],
 ) -> TableOutput {
@@ -219,17 +230,32 @@ pub fn draw_game_table(
     let mut action = TableAction::None;
     let mut hovered = HoverTarget::None;
 
-    let voice_btn = draw_lady_vesper(
-        vp,
-        fonts,
-        mouse,
-        state.warden_mood,
-        state.warden_intox,
-        dialogue_visible,
-        time,
-        chaos.sway_x,
-        chaos.sway_y,
-    );
+    let voice_btn = match state.opponent {
+        OpponentKind::LadyVesper => draw_lady_vesper(
+            vp,
+            fonts,
+            mouse,
+            state.warden_mood,
+            state.warden_intox,
+            dialogue_visible,
+            time,
+            chaos.sway_x,
+            chaos.sway_y,
+            opponent_recoil,
+        ),
+        OpponentKind::Claudius => draw_claudius_rival(
+            vp,
+            fonts,
+            mouse,
+            state.warden_mood,
+            state.warden_intox,
+            dialogue_visible,
+            time,
+            chaos.sway_x,
+            chaos.sway_y,
+            opponent_recoil,
+        ),
+    };
     if voice_btn.hovered {
         hovered = HoverTarget::Button("voice_replay");
     }
@@ -238,24 +264,49 @@ pub fn draw_game_table(
     }
 
     // -------------------------------------------------------------------------
-    // Top Header (`y: 10..84`): Round, Rule Breakdown, Deception, 2x2 Utility
+    // Top Header (`y: 10..84`): Round/Stage, Rule Breakdown, Deception, 2x2 Utility
     // -------------------------------------------------------------------------
     draw_panel(vp, 16.0, 10.0, 166.0, 74.0, PANEL_DARK, BRASS_DIM);
+    let round_title = if state.mode == GameMode::EndlessTab {
+        format!("STG {} · R{}", state.endless_stage, state.round)
+    } else if state.daily_seed {
+        format!("DAILY · R{}", state.round)
+    } else {
+        format!("ROUND {}", state.round)
+    };
     draw_vtext(
         vp,
         &fonts.display,
-        &format!("ROUND {}", state.round),
-        30.0,
+        &round_title,
+        28.0,
         41.0,
-        24.0,
+        if state.mode == GameMode::EndlessTab || state.daily_seed {
+            19.0
+        } else {
+            24.0
+        },
         BRASS,
     );
-    let shots_txt = if state.active_rule == RuleBreakdown::DoubleShot {
+    let shots_txt = if let Some(relic) = state.active_relic {
+        relic.name()
+    } else if state.active_rule == RuleBreakdown::DoubleShot {
         "2 shots per side"
     } else {
         "1 shot per side"
     };
-    draw_vtext(vp, &fonts.bold, shots_txt, 30.0, 68.0, 15.5, MUTED_TEXT);
+    draw_vtext(
+        vp,
+        &fonts.bold,
+        shots_txt,
+        28.0,
+        68.0,
+        14.0,
+        if state.active_relic.is_some() {
+            AMBER_CANDLE
+        } else {
+            MUTED_TEXT
+        },
+    );
 
     let rule_active = state.active_rule != RuleBreakdown::None;
     let rule_border = if state.active_rule == RuleBreakdown::TripleTab {
@@ -307,13 +358,17 @@ pub fn draw_game_table(
     let dec_active = state.active_deception != WardenDeception::None;
     let dec_border = if dec_active { VIOLET_SPIRITUM } else { BRASS_DIM };
     draw_panel(vp, 738.0, 10.0, 316.0, 74.0, PANEL_DARK, dec_border);
+    let opp_prefix = match state.opponent {
+        OpponentKind::LadyVesper => "VESPER",
+        OpponentKind::Claudius => "CLAUDIUS",
+    };
     draw_vtext(
         vp,
         &fonts.bold,
-        &format!("VESPER: {}", state.active_deception.name()),
+        &format!("{}: {}", opp_prefix, state.active_deception.name()),
         752.0,
         36.0,
-        16.5,
+        16.0,
         if dec_active { VIOLET_SPIRITUM } else { CREAM_TEXT },
     );
     draw_wrapped_vtext(
@@ -441,7 +496,7 @@ pub fn draw_game_table(
         32.0,
         214.0,
         238.0,
-        "LADY VESPER",
+        state.opponent.display_name(),
         state.warden_intox,
         disp_warden_intox,
         0.0,
@@ -581,38 +636,63 @@ pub fn draw_game_table(
     }
 
     // -------------------------------------------------------------------------
-    // Right Panel (`x: 994..1264, y: 96..530`): Patron Whisper + Ledger
+    // Right Panel (`x: 994..1264, y: 96..530`): Claudius Advisor / Relic + Ledger
     // -------------------------------------------------------------------------
     draw_panel(vp, 994.0, 96.0, 270.0, 434.0, PANEL_DARK, BRASS_DIM);
-    draw_vtext(
-        vp,
-        &fonts.display,
-        "PATRON WHISPER",
-        1010.0,
-        124.0,
-        16.5,
-        AMBER_CANDLE,
-    );
-    draw_vtext(
-        vp,
-        &fonts.bold,
-        &format!("- {}", state.patron_tip.patron_name),
-        1010.0,
-        148.0,
-        14.5,
-        BRASS,
-    );
-    draw_wrapped_vtext(
-        vp,
-        &fonts.regular,
-        state.patron_tip.quote,
-        1010.0,
-        172.0,
-        238.0,
-        15.0,
-        19.0,
-        CREAM_TEXT,
-    );
+    if state.opponent == OpponentKind::LadyVesper {
+        let can_ask = matches!(
+            state.phase,
+            GamePhase::PlayerTurn | GamePhase::SelectingGlassForCard(_)
+        );
+        let ask_btn = draw_claudius_companion(
+            vp,
+            fonts,
+            mouse,
+            994.0,
+            96.0,
+            270.0,
+            &state.claudius_comment,
+            state.claudius_scan_cooldown,
+            can_ask,
+            time,
+        );
+        if ask_btn.hovered {
+            hovered = HoverTarget::Button("ask_claudius");
+        }
+        if ask_btn.clicked {
+            action = TableAction::AskClaudius;
+        }
+    } else {
+        draw_vtext(
+            vp,
+            &fonts.display,
+            "PATRON WHISPER",
+            1010.0,
+            124.0,
+            16.5,
+            AMBER_CANDLE,
+        );
+        draw_vtext(
+            vp,
+            &fonts.bold,
+            &format!("- {}", state.patron_tip.patron_name),
+            1010.0,
+            148.0,
+            14.5,
+            BRASS,
+        );
+        draw_wrapped_vtext(
+            vp,
+            &fonts.regular,
+            state.patron_tip.quote,
+            1010.0,
+            172.0,
+            238.0,
+            15.0,
+            19.0,
+            CREAM_TEXT,
+        );
+    }
 
     draw_line(
         vp.sx(1010.0),
@@ -637,9 +717,19 @@ pub fn draw_game_table(
     for entry in &state.log[start_idx..] {
         let accent = if entry.starts_with("You drank") {
             EMERALD
-        } else if entry.starts_with("Lady Vesper") || entry.starts_with("Warden") {
-            VIOLET_SPIRITUM
-        } else if entry.starts_with("Rule Breakdown") || entry.starts_with("Ending") {
+        } else if entry.starts_with("Lady Vesper")
+            || entry.starts_with("Warden")
+            || entry.starts_with("Claudius")
+        {
+            if entry.starts_with("Claudius Scan") {
+                CLAUDIUS_TERRA
+            } else {
+                VIOLET_SPIRITUM
+            }
+        } else if entry.starts_with("Rule Breakdown")
+            || entry.starts_with("Ending")
+            || entry.starts_with("Chaos")
+        {
             CRIMSON_BRIGHT
         } else {
             BRASS
@@ -761,22 +851,45 @@ pub fn draw_game_table(
             if glass_hovered {
                 hovered = HoverTarget::Glass(idx);
             }
-            let lift = if glass_hovered { -9.0 } else { 0.0 };
+            let anim = glass_anims.get(idx);
+            let deal_y = anim.map_or(0.0, |a| a.deal_y_offset());
+            let lift = anim.map_or(if glass_hovered { -9.0 } else { 0.0 }, |a| a.lift);
+            let shuf_x = anim.map_or(0.0, |a| a.shuffle_x_offset());
+            let tilt_y = anim.map_or(0.0, |a| a.drink_tilt_offset());
             let is_trapped = state.forced_warden_glass == Some(idx);
+
+            let draw_x = gx + shuf_x + chaos.sway_x * 0.22;
+            let draw_y = gy + deal_y + lift + tilt_y + chaos.sway_y * 0.22;
 
             draw_shot_glass(
                 vp,
                 fonts,
                 idx,
                 glass,
-                gx + chaos.sway_x * 0.22,
-                gy + lift + chaos.sway_y * 0.22,
+                draw_x,
+                draw_y,
                 gw,
                 gh,
                 glass_hovered,
                 is_trapped,
                 time,
             );
+            if let Some(a) = anim {
+                if a.flash_alpha > 0.02 {
+                    draw_rectangle(
+                        vp.sx(draw_x + 4.0),
+                        vp.sy(draw_y + 12.0),
+                        vp.s(gw - 8.0),
+                        vp.s(gh - 24.0),
+                        Color::new(
+                            a.flash_color.r,
+                            a.flash_color.g,
+                            a.flash_color.b,
+                            a.flash_alpha * 0.42,
+                        ),
+                    );
+                }
+            }
             if glass_hovered && is_mouse_button_pressed(MouseButton::Left) {
                 action = TableAction::PickGlass(idx);
             }
@@ -931,6 +1044,14 @@ pub fn draw_game_table(
         }
     }
 
+    // Shockwave rings & Card beams
+    for ring in rings {
+        ring.draw(vp);
+    }
+    for beam in beams {
+        beam.draw(vp);
+    }
+
     // Floating popups
     for pop in popups {
         let alpha = (pop.life / pop.max_life).clamp(0.0, 1.0);
@@ -946,6 +1067,12 @@ pub fn draw_game_table(
             col,
         );
     }
+
+    if let Some(slam) = banner_slam {
+        slam.draw(vp, fonts);
+    }
+
+    draw_frost_overlay(vp, frost_flash);
 
     // Intoxication Haze / Danger Vignette overlay
     if chaos.vignette_alpha > 0.02 || chaos.danger_pulse > 0.01 {

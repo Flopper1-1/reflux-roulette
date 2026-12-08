@@ -1,12 +1,12 @@
 use crate::game::engine::GameState;
 use crate::game::rng::GameRng;
-use crate::game::types::{RuleBreakdown, WardenDeception};
+use crate::game::types::{Difficulty, OpponentKind, RuleBreakdown, WardenDeception};
 
-/// Selects which unconsumed shot glass Lady Vesper drinks from.
+/// Selects which unconsumed shot glass the rival (Lady Vesper or Claudius) drinks from.
 ///
-/// If the player armed `SleightSwap` on an unconsumed glass, Vesper is forced
-/// to drink that marked glass. Otherwise she prefers any glass she already
-/// peeked (`known_to_warden`) with the lowest effective intoxication delta.
+/// If the player armed `SleightSwap` on an unconsumed glass, the rival MUST drink
+/// that marked glass. Otherwise they prefer any glass they already peeked
+/// (`known_to_warden`) with the lowest effective intoxication delta.
 pub fn choose_warden_glass(state: &GameState, rng: &mut GameRng) -> Option<usize> {
     if let Some(forced_idx) = state.forced_warden_glass {
         if state
@@ -50,31 +50,55 @@ pub fn choose_warden_glass(state: &GameState, rng: &mut GameRng) -> Option<usize
     Some(available[rng.gen_range(available.len())])
 }
 
-/// Chooses Lady Vesper's asymmetric deception for the upcoming round.
+/// Chooses the opponent's asymmetric deception for the upcoming round.
 pub fn choose_warden_deception(state: &GameState, rng: &mut GameRng) -> WardenDeception {
-    if state.round <= 1 {
+    if state.round <= 1 && state.difficulty != Difficulty::ChaosCellar {
         return WardenDeception::None;
     }
 
     // Punish hoarding Skull Coins with Triple Tab Order, mirroring the core tension.
-    if state.coins >= 5
+    let coin_threshold = match state.difficulty {
+        Difficulty::Standard => 5,
+        Difficulty::HighStakes => 4,
+        Difficulty::ChaosCellar => 3,
+    };
+    if state.coins >= coin_threshold
         && state.active_rule != RuleBreakdown::TripleTab
         && rng.chance(0.65)
     {
         return WardenDeception::TripleTabOrder;
     }
 
-    let deception_chance = (0.35 + state.round as f32 * 0.08).min(0.85);
+    let base_chance = match state.difficulty {
+        Difficulty::Standard => 0.35,
+        Difficulty::HighStakes => 0.55,
+        Difficulty::ChaosCellar => 0.78,
+    };
+    let deception_chance = (base_chance + state.round as f32 * 0.08).min(0.92);
     if !rng.chance(deception_chance) {
         return WardenDeception::None;
     }
 
-    let pool = [
-        WardenDeception::VelvetSwap,
-        WardenDeception::HousePour,
-        WardenDeception::IronStomach,
-        WardenDeception::TripleTabOrder,
-        WardenDeception::FalseTell,
-    ];
-    pool[rng.gen_range(pool.len())]
+    match state.opponent {
+        OpponentKind::LadyVesper => {
+            let pool = [
+                WardenDeception::VelvetSwap,
+                WardenDeception::HousePour,
+                WardenDeception::IronStomach,
+                WardenDeception::TripleTabOrder,
+                WardenDeception::FalseTell,
+            ];
+            pool[rng.gen_range(pool.len())]
+        }
+        OpponentKind::Claudius => {
+            let pool = [
+                WardenDeception::ContextWipe,
+                WardenDeception::TokenLimit,
+                WardenDeception::TemperatureSpike,
+                WardenDeception::TripleTabOrder,
+                WardenDeception::IronStomach,
+            ];
+            pool[rng.gen_range(pool.len())]
+        }
+    }
 }

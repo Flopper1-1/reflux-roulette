@@ -10,7 +10,7 @@ use crate::game::types::WardenMood;
 
 pub const SAMPLE_RATE: u32 = 22_050;
 
-/// All 14 sound effects synthesized for Reflux Roulette.
+/// All 18 sound effects synthesized for Reflux Roulette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SfxKind {
     UiHover,
@@ -27,10 +27,14 @@ pub enum SfxKind {
     DeceptionSting,
     EndingVictory,
     EndingDefeat,
+    ClaudiusScan,
+    ClaudiusBlip,
+    BannerSlam,
+    GlassSplash,
 }
 
 impl SfxKind {
-    pub const ALL: [SfxKind; 14] = [
+    pub const ALL: [SfxKind; 18] = [
         SfxKind::UiHover,
         SfxKind::UiClick,
         SfxKind::CardHover,
@@ -45,6 +49,10 @@ impl SfxKind {
         SfxKind::DeceptionSting,
         SfxKind::EndingVictory,
         SfxKind::EndingDefeat,
+        SfxKind::ClaudiusScan,
+        SfxKind::ClaudiusBlip,
+        SfxKind::BannerSlam,
+        SfxKind::GlassSplash,
     ];
 }
 
@@ -170,15 +178,19 @@ pub fn render_sfx_wav(kind: SfxKind) -> Vec<u8> {
     let sr = SAMPLE_RATE as f32;
     let dur = match kind {
         SfxKind::UiHover | SfxKind::CardHover | SfxKind::GlassHover => 0.07,
+        SfxKind::ClaudiusBlip => 0.075,
         SfxKind::UiClick => 0.09,
         SfxKind::CardPlay => 0.22,
+        SfxKind::GlassSplash => 0.28,
         SfxKind::DrinkMild => 0.30,
-        SfxKind::DrinkHeavy => 0.42,
-        SfxKind::DrinkSpiritum => 0.56,
         SfxKind::CoinClink => 0.34,
+        SfxKind::ClaudiusScan => 0.40,
+        SfxKind::DrinkHeavy => 0.42,
+        SfxKind::DeceptionSting => 0.46,
+        SfxKind::BannerSlam => 0.46,
         SfxKind::IceShock => 0.48,
         SfxKind::RuleBreakdown => 0.52,
-        SfxKind::DeceptionSting => 0.46,
+        SfxKind::DrinkSpiritum => 0.56,
         SfxKind::EndingVictory => 1.15,
         SfxKind::EndingDefeat => 1.20,
     };
@@ -297,6 +309,41 @@ pub fn render_sfx_wav(kind: SfxKind) -> Vec<u8> {
                     }
                 }
                 acc
+            }
+            SfxKind::ClaudiusScan => {
+                // Warm terracotta ascending 3-note chime (A4 - C#5 - E5)
+                let notes = [(0.0, 440.0), (0.08, 554.37), (0.16, 659.25)];
+                let mut acc = 0.0;
+                for (st, hz) in notes {
+                    if t >= st {
+                        let dt = t - st;
+                        acc += ((TAU * hz * dt).sin() * 0.72 + (TAU * hz * 2.0 * dt).sin() * 0.25)
+                            * (-dt * 8.5).exp()
+                            * 0.22;
+                    }
+                }
+                acc
+            }
+            SfxKind::ClaudiusBlip => {
+                // Friendly warm marimba/clockwork-AI syllable
+                let norm = t / dur;
+                let env = (norm * std::f32::consts::PI).sin();
+                let f0 = 330.0 + 35.0 * norm;
+                ((TAU * f0 * t).sin() * 0.65 + (TAU * f0 * 2.0 * t).sin() * 0.25) * env * 0.28
+            }
+            SfxKind::BannerSlam => {
+                let impact = (TAU * (120.0 - t * 90.0).max(48.0) * t).sin()
+                    * (-t * 10.0).exp()
+                    * 0.38;
+                let brass = ((TAU * 293.66 * t).sin() + (TAU * 440.0 * t).sin() * 0.65)
+                    * (-t * 5.0).exp()
+                    * 0.22;
+                impact + brass
+            }
+            SfxKind::GlassSplash => {
+                let drop = (TAU * (420.0 + t * 520.0) * t).sin() * (-t * 18.0).exp() * 0.22;
+                let fizz = noise_at(i as u32 + 881) * ((t * 24.0).sin().abs()) * (-t * 11.0).exp() * 0.24;
+                drop + fizz
             }
         };
         *out = s.tanh();

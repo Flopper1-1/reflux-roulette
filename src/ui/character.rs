@@ -31,12 +31,13 @@ pub fn draw_lady_vesper(
     time: f32,
     chaos_x: f32,
     chaos_y: f32,
+    recoil: f32,
 ) -> ButtonState {
     let tipsy_factor = (warden_intox as f32 / 12.0).clamp(0.0, 1.0);
     let sway = (time * 1.6).sin() * (2.2 + tipsy_factor * 7.0);
     let breathe = (time * 2.3).sin() * 2.2;
-    let cx = 414.0 + sway + chaos_x * 0.45;
-    let cy = 192.0 + breathe + chaos_y * 0.45;
+    let cx = 414.0 + sway + chaos_x * 0.45 - recoil * 14.0;
+    let cy = 192.0 + breathe + chaos_y * 0.45 - recoil * 6.0;
 
     // Back aura behind Lady Vesper
     let aura_col = match mood {
@@ -313,6 +314,15 @@ pub fn draw_lady_vesper(
     }
 
     // Wide, crystal-clear Dialogue Box beside Lady Vesper (zero overlap!)
+    if warden_intox >= 9 {
+        for s in 0..3 {
+            let a = time * 3.0 + s as f32 * 2.09;
+            let sx = cx + a.cos() * 36.0;
+            let sy = cy - 84.0 + a.sin() * 7.5;
+            draw_circle(vp.sx(sx), vp.sy(sy), vp.s(3.2), AMBER_CANDLE);
+        }
+    }
+
     let bx = 534.0 + chaos_x * 0.25;
     let by = 96.0 + chaos_y * 0.25;
     let bw = 446.0;

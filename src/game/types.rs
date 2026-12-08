@@ -217,7 +217,144 @@ impl RuleBreakdown {
     }
 }
 
-/// Asymmetric house tricks played by Lady Vesper at the start of rounds.
+/// Selectable game modes for replayability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GameMode {
+    ClassicVesper,
+    ClaudiusProtocol,
+    EndlessTab,
+}
+
+impl GameMode {
+    pub const ALL: [GameMode; 3] = [
+        GameMode::ClassicVesper,
+        GameMode::ClaudiusProtocol,
+        GameMode::EndlessTab,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            GameMode::ClassicVesper => "Classic Duel",
+            GameMode::ClaudiusProtocol => "Claudius Protocol",
+            GameMode::EndlessTab => "Endless Tab",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            GameMode::ClassicVesper => {
+                "Face Lady Vesper across the bar with Claudius advising at your shoulder."
+            }
+            GameMode::ClaudiusProtocol => {
+                "Challenge Claudius directly as Rival Boss. Unlocks Ending 8 on victory."
+            }
+            GameMode::EndlessTab => {
+                "Survive back-to-back stages alternating Lady Vesper and Claudius."
+            }
+        }
+    }
+}
+
+/// Difficulty tiers scaling AI deception frequency and card pressure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Difficulty {
+    Standard,
+    HighStakes,
+    ChaosCellar,
+}
+
+impl Difficulty {
+    pub const ALL: [Difficulty; 3] = [
+        Difficulty::Standard,
+        Difficulty::HighStakes,
+        Difficulty::ChaosCellar,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Difficulty::Standard => "Standard",
+            Difficulty::HighStakes => "High Stakes",
+            Difficulty::ChaosCellar => "Chaos Cellar",
+        }
+    }
+
+    pub fn summary(self) -> &'static str {
+        match self {
+            Difficulty::Standard => "Balanced pours. Clean Round 1.",
+            Difficulty::HighStakes => "Smarter rival peeks & sharper deceptions.",
+            Difficulty::ChaosCellar => "Deceptions & rule warps ignite from Round 1.",
+        }
+    }
+}
+
+/// Active opponent seated across the mahogany bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OpponentKind {
+    LadyVesper,
+    Claudius,
+}
+
+impl OpponentKind {
+    pub fn display_name(self) -> &'static str {
+        match self {
+            OpponentKind::LadyVesper => "LADY VESPER",
+            OpponentKind::Claudius => "CLAUDIUS · AI",
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            OpponentKind::LadyVesper => "Lady Vesper",
+            OpponentKind::Claudius => "Claudius",
+        }
+    }
+}
+
+/// Roguelite Tavern Relics drafted before a duel starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RelicKind {
+    BrassCoaster,
+    FrostFlask,
+    SommelierMonocle,
+    LoadedDice,
+    CharcoalFilter,
+    ClaudiusChip,
+}
+
+impl RelicKind {
+    pub const ALL: [RelicKind; 6] = [
+        RelicKind::BrassCoaster,
+        RelicKind::FrostFlask,
+        RelicKind::SommelierMonocle,
+        RelicKind::LoadedDice,
+        RelicKind::CharcoalFilter,
+        RelicKind::ClaudiusChip,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            RelicKind::BrassCoaster => "Brass Coaster",
+            RelicKind::FrostFlask => "Frost Flask",
+            RelicKind::SommelierMonocle => "Sommelier Monocle",
+            RelicKind::LoadedDice => "Loaded Dice",
+            RelicKind::CharcoalFilter => "Charcoal Filter",
+            RelicKind::ClaudiusChip => "Claudius Chip",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            RelicKind::BrassCoaster => "Start every duel with +2 extra Skull Coins (4c total).",
+            RelicKind::FrostFlask => "First Ice-Shard Shock costs 0 Soul Stability.",
+            RelicKind::SommelierMonocle => "Automatically reveals 1 mystery glass every round.",
+            RelicKind::LoadedDice => "Ghost Water grants +2 Skull Coins (+6c on Triple Tab).",
+            RelicKind::CharcoalFilter => "Palate Cleanser purges -3 Intox with 1-round CD.",
+            RelicKind::ClaudiusChip => "[C] Ask Claudius recharges every 2 rounds + reveals.",
+        }
+    }
+}
+
+/// Asymmetric house tricks played by Lady Vesper or Claudius at the start of rounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WardenDeception {
     None,
@@ -226,6 +363,9 @@ pub enum WardenDeception {
     IronStomach,
     TripleTabOrder,
     FalseTell,
+    ContextWipe,
+    TokenLimit,
+    TemperatureSpike,
 }
 
 impl WardenDeception {
@@ -238,18 +378,24 @@ impl WardenDeception {
             WardenDeception::IronStomach => "Iron Stomach",
             WardenDeception::TripleTabOrder => "Triple Tab Order",
             WardenDeception::FalseTell => "False Tell",
+            WardenDeception::ContextWipe => "Context Wipe",
+            WardenDeception::TokenLimit => "Token Limit",
+            WardenDeception::TemperatureSpike => "Temperature Spike",
         }
     }
 
     /// Player-facing explanation of the deception.
     pub fn summary(self) -> &'static str {
         match self {
-            WardenDeception::None => "Lady Vesper plays straight this round.",
-            WardenDeception::VelvetSwap => "She shuffled the tray behind her fan.",
-            WardenDeception::HousePour => "She spiked one unrevealed glass by +1 tier.",
-            WardenDeception::IronStomach => "Her next drink inflicts half Intoxication.",
-            WardenDeception::TripleTabOrder => "She called a Triple Tab on the bar!",
-            WardenDeception::FalseTell => "She masked her expression and concealed a tell.",
+            WardenDeception::None => "The house plays straight this round.",
+            WardenDeception::VelvetSwap => "Shuffled the tray behind a flourish.",
+            WardenDeception::HousePour => "Spiked one unrevealed glass by +1 tier.",
+            WardenDeception::IronStomach => "Opponent's next drink hits half as hard.",
+            WardenDeception::TripleTabOrder => "Called a Triple Tab on the bar!",
+            WardenDeception::FalseTell => "Masked tells and hid peeked info.",
+            WardenDeception::ContextWipe => "Scrambled glasses & masked a tray chip!",
+            WardenDeception::TokenLimit => "Max 1 Trick Card allowed this turn.",
+            WardenDeception::TemperatureSpike => "Overheated the tray into Double Shot!",
         }
     }
 }
@@ -274,7 +420,7 @@ pub enum GamePhase {
     GameOver(EndingKind),
 }
 
-/// All 7 endings achievable in Reflux Roulette.
+/// All 8 endings achievable in Reflux Roulette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EndingKind {
     DawnAtTheDoor,
@@ -284,11 +430,12 @@ pub enum EndingKind {
     MutualCollapse,
     VoidBlackout,
     SovereignsCocktail,
+    ClaudiusProtocol,
 }
 
 impl EndingKind {
-    /// Ordered list of all 7 endings for the Endings Ledger gallery.
-    pub const ALL: [EndingKind; 7] = [
+    /// Ordered list of all 8 endings for the Endings Ledger gallery.
+    pub const ALL: [EndingKind; 8] = [
         EndingKind::DawnAtTheDoor,
         EndingKind::IronConstitution,
         EndingKind::HighRollersTriumph,
@@ -296,6 +443,7 @@ impl EndingKind {
         EndingKind::MutualCollapse,
         EndingKind::VoidBlackout,
         EndingKind::SovereignsCocktail,
+        EndingKind::ClaudiusProtocol,
     ];
 
     /// Whether the ending counts as a victory for the player.
@@ -305,6 +453,7 @@ impl EndingKind {
             EndingKind::DawnAtTheDoor
                 | EndingKind::IronConstitution
                 | EndingKind::HighRollersTriumph
+                | EndingKind::ClaudiusProtocol
         )
     }
 
@@ -318,6 +467,7 @@ impl EndingKind {
             EndingKind::MutualCollapse => "Ending 5: Mutual Collapse",
             EndingKind::VoidBlackout => "Ending 6: The Void Blackout",
             EndingKind::SovereignsCocktail => "Ending 7: Sovereign's Cocktail",
+            EndingKind::ClaudiusProtocol => "Ending 8: The Claudius Protocol",
         }
     }
 
@@ -331,6 +481,7 @@ impl EndingKind {
             EndingKind::MutualCollapse => "Draw Ending",
             EndingKind::VoidBlackout => "Frost Trauma Ending",
             EndingKind::SovereignsCocktail => "Overdose Ruin Ending",
+            EndingKind::ClaudiusProtocol => "AI Rival Victory",
         }
     }
 
@@ -372,6 +523,11 @@ impl EndingKind {
                  the glass in violet alchemy. Your balance dissolves into pure mist—an abrupt, \
                  unforgiving finale to a reckless pour."
             }
+            EndingKind::ClaudiusProtocol => {
+                "Claudius's amber visor flickers into a polite standby chime as the clockwork \
+                 bartender tips his terracotta hat: 'Optimal play, challenger. My odds models \
+                 never stood a chance.' The tavern doors swing wide to morning light."
+            }
         }
     }
 
@@ -387,13 +543,16 @@ impl EndingKind {
             }
             EndingKind::LastCall => "Let your own Intoxication gauge reach 12/12 first.",
             EndingKind::MutualCollapse => {
-                "Both you and Lady Vesper reach 12/12 Intoxication in the same round."
+                "Both you and the opponent reach 12/12 Intoxication in the same round."
             }
             EndingKind::VoidBlackout => {
                 "Use Ice-Shard Shock 3 rounds/turns in a row without letting Stability recover."
             }
             EndingKind::SovereignsCocktail => {
                 "Drink a 196-proof Spiritum while already at 11/12 (>90%) Intoxication."
+            }
+            EndingKind::ClaudiusProtocol => {
+                "Select Claudius Protocol mode and outdrink Claudius the AI Bartender."
             }
         }
     }
@@ -421,6 +580,19 @@ pub enum TurnEvent {
         delta: i32,
     },
     CardPlayed(TrickCard),
+    CardTargeted {
+        card: TrickCard,
+        target_glass: Option<usize>,
+    },
+    TrayDealt,
+    TrayShuffled,
+    ClaudiusScanned {
+        revealed_glass: Option<usize>,
+    },
+    RelicActivated(RelicKind),
+    EndlessStageCleared {
+        stage: u32,
+    },
     IceShockUsed {
         streak: i32,
     },
